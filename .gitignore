@@ -9,6 +9,7 @@ build/
 .DS_Store
 
 # Datasets, photos and video stay outside git; publish them separately.
-data/
+/data
+/data/
 *.mp4
 *.mov

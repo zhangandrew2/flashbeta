@@ -38,7 +38,7 @@ start  L D5  R G5
  4  L  E15   feet: F8
  5  R  F18   feet: G12
 skipped: none
-cost: 5.15
+cost: 5.21
 ```
 
 Add `--svg beta.svg` to draw the beta on the board:
@@ -69,7 +69,8 @@ once comparing the order of holds only.
 - `angle_deg` is degrees past vertical: 0 is a vertical wall, 40 is a standard MoonBoard.
 - `kickboard_y_cm` is the height of kickboard footholds. MoonBoard problems get one by default;
   set it to `null` to remove it.
-- MoonBoard hold ids (`A1` to `K18`) get their positions from the 20 cm grid. Any other wall
+- MoonBoard hold ids (`A1` to `K18`) get their positions from Moon's panel template: a 20 cm
+  grid, with 22 cm between the rows either side of a panel join. Any other wall
   uses `"x_cm"` and `"y_cm"` on each hold.
 
 ### Recorded beta file
@@ -99,15 +100,42 @@ Reach, hold, feet and cut are multiplied by a steepness factor (1 on a vertical 
 Leaving a marked hold unused adds a fixed penalty, so a climber skips a hold only when it is out
 of reach or far out of the way.
 
+## Reading beta from video
+
+Board problem databases store holds and grades but not the order of moves, so the solver is
+scored against sequences read from video of real ascents.
+
+```sh
+uv sync --extra video
+uv run flashbeta moonboard2016 import --scrape SCRAPE --left-scores L.csv --right-scores R.csv --out data/moonboard2016
+uv run flashbeta extract ascent.mp4 --catalogue data/moonboard2016 --name "an easy problem" --out result.json
+```
+
+1. **Locate the board.** A MoonBoard lights an LED under each hold of the current problem:
+   green for starts, blue for hand holds, red for the finish. Their wall positions are known
+   from Moon's panel template, so matching them to the detected dots gives the camera mapping
+   with nobody marking the image.
+2. **Track the climber.** A pose model follows the hands through the video.
+3. **Read the holds.** A hand has used a hold when it stays on it. Holds passed on the way are
+   ignored.
+
+The result is flagged when it does not read as a full ascent: a hand not starting on a start
+hold, the finish never reached, or a hand tracked too rarely.
+
+The problem set and hold ratings come from
+[MoonBoardRNN](https://github.com/jrchang612/MoonBoardRNN) (Apache-2.0). They are read from
+your own download and are not copied into this repository.
+
 ## Roadmap
 
 | Phase | What | State |
 |---|---|---|
-| 1 | Sequence solver on MoonBoard and Kilter Board, scored against real climbs | In progress |
+| 1 | Sequence solver on the MoonBoard, scored against real climbs | In progress |
 | 2 | Hold detection on gym photos, with a labelled dataset | Not started |
-| 3 | Beta extracted from climbing video with pose tracking; comparison with vision-language models | Not started |
+| 3 | Comparison with vision-language models on the same problems | Not started |
 
-Next in phase 1: Kilter Board layouts and a first evaluation set of recorded betas.
+Kilter Board problems are out of scope for now: Kilter's terms of use forbid collecting its
+climb data automatically.
 
 ## Prior work
 

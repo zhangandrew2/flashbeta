@@ -27,12 +27,22 @@ class Role(StrEnum):
 
 @dataclass(frozen=True)
 class Hold:
-    """One hold. Difficulty runs from 0 (a jug) to 1 (barely holdable)."""
+    """One hold. Difficulty runs from 0 (a jug) to 1 (barely holdable).
+
+    A hold that is better for one hand than the other can set difficulty_left and
+    difficulty_right; either one falls back to `difficulty` when it is not given.
+    """
 
     id: str
     position: Point
     role: Role = Role.HAND
     difficulty: float = 0.0
+    difficulty_left: float | None = None
+    difficulty_right: float | None = None
+
+    def difficulty_for(self, left_hand: bool) -> float:
+        specific = self.difficulty_left if left_hand else self.difficulty_right
+        return self.difficulty if specific is None else specific
 
 
 @dataclass(frozen=True)
@@ -51,11 +61,12 @@ class Problem:
             if hold.id in seen:
                 raise InvalidProblem(f"Hold {hold.id} is listed twice. List each hold once.")
             seen.add(hold.id)
-            if not 0.0 <= hold.difficulty <= 1.0:
-                raise InvalidProblem(
-                    f"Hold {hold.id} has difficulty {hold.difficulty}. "
-                    "Use a value from 0 (jug) to 1 (barely holdable)."
-                )
+            for value in (hold.difficulty, hold.difficulty_left, hold.difficulty_right):
+                if value is not None and not 0.0 <= value <= 1.0:
+                    raise InvalidProblem(
+                        f"Hold {hold.id} has difficulty {value}. "
+                        "Use a value from 0 (jug) to 1 (barely holdable)."
+                    )
         for label, found in (("start", self.starts), ("finish", self.finishes)):
             if not 1 <= len(found) <= 2:
                 raise InvalidProblem(
@@ -97,11 +108,15 @@ def _hold_from_dict(item: Mapping[str, Any], board: str) -> Hold:
                 f"Hold {hold_id} needs x_cm and y_cm: board '{board}' has no built-in layout."
             )
         difficulty = float(item.get("difficulty", 0.0))
+        by_hand = [
+            None if item.get(key) is None else float(item[key])
+            for key in ("difficulty_left", "difficulty_right")
+        ]
     except (TypeError, ValueError):
         raise InvalidProblem(
             f"Hold {hold_id} has a position or difficulty that is not a number."
         ) from None
-    return Hold(id=hold_id, position=position, role=_role(item), difficulty=difficulty)
+    return Hold(hold_id, position, _role(item), difficulty, by_hand[0], by_hand[1])
 
 
 def problem_from_dict(data: Mapping[str, Any]) -> Problem:
