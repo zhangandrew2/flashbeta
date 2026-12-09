@@ -108,6 +108,21 @@ def test_matching_costs_the_match_weight_on_top_of_the_move():
     assert move_cost(*args, paid) == pytest.approx(move_cost(*args, free) + 0.7)
 
 
+def test_moving_the_hand_already_above_the_other_costs_the_lead_weight_per_cm_of_gap():
+    problem = moonboard("D5:start", "G9", "E11:finish")
+    low, high, target = problem.holds
+    gap = high.position.y - low.position.y
+
+    def cost(hand, origin, other, lead):
+        weights = CostWeights(lead=lead)
+        return move_cost(hand, origin, target, other, AVERAGE, problem.angle_deg, weights)
+
+    extra = cost(R, high, low, 1.0) - cost(R, high, low, 0.0)
+    assert extra == pytest.approx(gap / AVERAGE.max_hand_distance_cm)
+    # Moving the lower hand up past the other costs nothing extra.
+    assert cost(L, low, high, 1.0) == pytest.approx(cost(L, low, high, 0.0))
+
+
 def test_solve_is_deterministic():
     problem = moonboard("D5:start", "G5:start", "F8", "C10", "G12", "E15", "F18:finish")
     assert solve(problem, AVERAGE) == solve(problem, AVERAGE)

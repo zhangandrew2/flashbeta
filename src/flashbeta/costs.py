@@ -18,7 +18,7 @@ class CostWeights:
 
     The defaults were fitted to 201 recorded ascents of MoonBoard 2016 benchmarks by one
     climber (166 cm tall, 166 cm span), read from video. On problems held out of the fit they
-    score 0.857 similarity against 0.779 for the hand-picked values they replaced. They
+    score 0.870 similarity against 0.779 for the hand-picked values (HAND_PICKED). They
     describe that climber on that board, and are a starting point for anyone else.
     """
 
@@ -32,6 +32,25 @@ class CostWeights:
     feet: float = 0.75  # how awkward the best foothold is for the new hand position
     cut: float = 1.0  # no usable foothold: the feet come off the wall
     bump: float = 1.0  # moving the same hand twice in a row instead of alternating
+    lead: float = 0.5  # how far the moving hand already is above the other one
+
+
+# The values chosen by hand before any recorded ascent was seen, and the start of every fit.
+# The defaults above were fitted on all 201 ascents, so a cross-validated fit that started from
+# them would already know the problems it is scored on.
+HAND_PICKED = CostWeights(
+    reach=1.0,
+    travel=0.5,
+    cross=2.0,
+    down=1.0,
+    hold=1.0,
+    match=0.3,
+    skip=3.0,
+    feet=1.0,
+    cut=2.0,
+    bump=0.0,
+    lead=0.0,
+)
 
 
 def weights_from_dict(data: dict[str, float]) -> CostWeights:
@@ -75,11 +94,12 @@ def move_cost(  # noqa: PLR0913
     side = 1.0 if hand is Hand.LEFT else -1.0
     crossed = max(0.0, side * (target.position.x - other.position.x))
     down = max(0.0, origin.position.y - target.position.y)
+    lead = max(0.0, origin.position.y - other.position.y)
     poor = target.difficulty_for(hand is Hand.LEFT)
     strength = weights.reach * (stretch / limit) ** 2 + weights.hold * poor
     movement = (
         weights.travel * (travel / limit) ** 2
-        + (weights.cross * crossed + weights.down * down) / limit
+        + (weights.cross * crossed + weights.down * down + weights.lead * lead) / limit
     )
     match = weights.match if target.id == other.id else 0.0
     return steepness(angle_deg) * strength + movement + match

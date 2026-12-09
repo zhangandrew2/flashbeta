@@ -95,6 +95,7 @@ of:
 | Feet | How stretched, scrunched or off to the side the best foothold leaves the body |
 | Cut | A flat cost when no foothold is in range and the feet come off |
 | Bump | A flat cost for moving the same hand twice in a row |
+| Lead | How far the moving hand already is above the other hand |
 
 Reach, hold, feet and cut are multiplied by a steepness factor (1 on a vertical wall, about 1.64 at 40°).
 Leaving a marked hold unused adds a fixed penalty, so a climber skips a hold only when it is out
@@ -136,16 +137,21 @@ random against the footage, frame by frame: all 45 contacts matched.
 | Method | Cases | Hands and holds | Holds only | Exact |
 |---|---|---|---|---|
 | flashbeta, hand-picked weights | 201 | 0.779 | 0.839 | 42.8% |
-| flashbeta, fitted weights, held out | 201 | 0.857 | 0.906 | 57.2% |
-| flashbeta, fitted, on BetaMove's cases | 159 | 0.859 | 0.911 | 58.5% |
+| flashbeta, fitted weights, held out | 201 | 0.870 | 0.912 | 57.7% |
+| flashbeta, fitted, on BetaMove's cases | 159 | 0.870 | 0.917 | 59.1% |
 | BetaMove (published predictions) | 159 | 0.814 | 0.878 | 47.8% |
 
 - **Score:** 1 − edit distance ÷ longer length. Every sequence is cut at the first hold of the
   finish, because a climber then matches it and a predictor does not.
 - **Held out:** five-fold cross-validation by problem. Each ascent is scored with weights
   fitted on the other four folds. Every fold improved on the hand-picked weights.
-- **Against BetaMove:** on the 159 shared cases the fitted solver is better on 44, equal on
-  94 and worse on 21. The mean difference is 0.046 (95% bootstrap interval 0.013 to 0.079).
+- **Against BetaMove:** on the 159 shared cases the fitted solver is better on 45, equal on
+  97 and worse on 17. The mean difference is 0.056 (95% bootstrap interval 0.026 to 0.087).
+- **Lead:** the newest term, a cost for moving the hand that is already higher, raised the
+  held-out score from 0.857 to 0.870 (95% interval of the gain 0.002 to 0.027). It changed 8
+  of 201 predictions, 6 for the better, mostly by picking the right first hand. On climber B,
+  who played no part in fitting it, the score rose from 0.847 to 0.867: within noise, with 2
+  ascents better and 2 worse.
 
 Read these with care:
 
@@ -165,7 +171,7 @@ gym (height not given, run at 170 cm), read the same way.
 | Method, scored on climber B | Cases | Hands and holds | Holds only | Exact |
 |---|---|---|---|---|
 | flashbeta, hand-picked weights | 35 | 0.694 | 0.778 | 25.7% |
-| flashbeta, weights fitted on climber A | 35 | 0.847 | 0.897 | 57.1% |
+| flashbeta, weights fitted on climber A | 35 | 0.867 | 0.907 | 60.0% |
 | flashbeta, weights fitted on climber B alone, held out | 35 | 0.781 | 0.864 | 45.7% |
 | flashbeta, fitted on A, on BetaMove's cases | 21 | 0.857 | 0.887 | 57.1% |
 | BetaMove (published predictions) | 21 | 0.754 | 0.830 | 28.6% |
@@ -173,10 +179,10 @@ gym (height not given, run at 170 cm), read the same way.
 - **The fit transfers.** Climber A's 201 ascents beat a fit on climber B's own 35, so more
   data from someone else beats a small personal fit.
 - **Height barely matters here.** Running climber B at 160, 170 or 180 cm moves the fitted
-  score between 0.834 and 0.851.
+  score between 0.851 and 0.867.
 - **The human ceiling.** On the 31 problems both climbed, the two climbers' sequences agree
-  at 0.914 (22 identical). The solver agrees with them at 0.848 and 0.832.
-- **Caveat.** 31 of climber B's 35 problems are also in climber A's data. With ten global
+  at 0.914 (22 identical). The solver agrees with them at 0.865 and 0.855.
+- **Caveat.** 31 of climber B's 35 problems are also in climber A's data. With eleven global
   weights the model cannot memorise sequences, but this is a new climber on mostly familiar
   problems, not new problems.
 - Only 35 of their 102 clips read: their board is filmed steeply from below under bright light,
@@ -188,6 +194,10 @@ uv run flashbeta extract-batch manifest.json --videos videos/ --catalogue data/m
 uv run flashbeta evaluate extractions/ --catalogue data/moonboard2016 --height 166 --betamove PREDICTIONS
 uv run flashbeta calibrate extractions/ --catalogue data/moonboard2016 --height 166 --out weights.json
 ```
+
+`calibrate` starts every fit from the hand-picked weights (`HAND_PICKED` in `costs.py`). The
+defaults were fitted on all 201 ascents, so starting there would leak the held-out problems
+into the fit.
 
 ## From a photo
 
@@ -227,10 +237,20 @@ benchmark problems at three moments:
 | 2 | Hold detection on gym photos, with a labelled dataset | Not started: needs labelled photos of set gym problems |
 | 3 | Comparison with vision-language models on the same problems | Not started: needs a model API key |
 
-Next for phase 1: your own filmed climbs as the headline evaluation, and the moves the solver
-still gets wrong most often. Across climber A's 201 ascents, the climber matches hands on a
-hold 50 times and the solver 11, and the climber moves the same hand twice in a row 74 times
-and the solver 5. A single flat cost per match or repeat cannot capture when people do it.
+Next for phase 1: your own filmed climbs as the headline evaluation. The solver's most common
+misses are moves people make unpredictably:
+
+- **Same hand twice.** Across climber A's 201 ascents the climber moves the same hand twice in
+  a row 74 times and the solver 5. No simple situation makes a repeat likely. It follows 3% of
+  moves that leave the moving hand 30 cm or more above the other, and 18% of moves that leave
+  the hands within 30 cm of level (climber B: 5% and 11%). Alternating is the better guess
+  every time, so the solver alternates.
+- **Matching to split a long move.** Climbers sometimes bring a hand to the other's hold on
+  the way to a far one. Yet their move lengths and the solver's are distributed alike, so
+  there is no general habit of avoiding long moves to model.
+
+Telling these apart needs more than hold positions: body position, hold direction, or the
+climber's own habits.
 
 Kilter Board problems are out of scope for now: Kilter's terms of use forbid collecting its
 climb data automatically.

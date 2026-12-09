@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 
 from flashbeta.beta import Move
 from flashbeta.climber import Climber
-from flashbeta.costs import CostWeights
+from flashbeta.costs import HAND_PICKED, CostWeights
 from flashbeta.errors import NoBetaFound
 from flashbeta.evaluate import Case, score
 from flashbeta.solver import solve
@@ -59,9 +59,10 @@ def fit(
     """Steepest ascent: at each step make the single one-weight change that scores highest.
 
     The score is a step function of the weights (it changes only when a predicted sequence
-    changes), so gradient methods do not apply. Returns the weights and their score.
+    changes), so gradient methods do not apply. Starts from the hand-picked weights unless given
+    `start`. Returns the weights and their score.
     """
-    weights = start or CostWeights()
+    weights = start or HAND_PICKED
     best = mean_similarity(cases, climber, weights)
     pool = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
     try:
@@ -110,8 +111,12 @@ def cross_validate(
     seed: int = 0,
     workers: int = 1,
 ) -> list[Fold]:
-    """Fit on all folds but one and score on the one left out, for each fold in turn."""
-    start = start or CostWeights()
+    """Fit on all folds but one and score on the one left out, for each fold in turn.
+
+    Each fit starts from the hand-picked weights unless given `start`. Never start from the
+    fitted defaults: they were fitted on every recorded ascent, held-out ones included.
+    """
+    start = start or HAND_PICKED
     groups = split_folds(cases, folds, seed)
     results = []
     for index, held_out in enumerate(groups):

@@ -10,7 +10,7 @@ from flashbeta.calibrate import (
     weights_to_dict,
 )
 from flashbeta.climber import Climber
-from flashbeta.costs import CostWeights, weights_from_dict
+from flashbeta.costs import HAND_PICKED, CostWeights, weights_from_dict
 from flashbeta.errors import InvalidProblem
 from flashbeta.evaluate import Case
 from flashbeta.problem import problem_from_dict
@@ -70,7 +70,7 @@ def test_fit_recovers_behaviour_the_default_weights_do_not_have():
 
 def test_fit_never_makes_the_training_score_worse():
     cases = cases_from(CostWeights())
-    _, after = fit(cases, CLIMBER)
+    _, after = fit(cases, CLIMBER, start=CostWeights())
     assert after == pytest.approx(1.0)
 
 
@@ -117,3 +117,12 @@ def test_held_out_predictions_cover_each_recording_once():
     predictions = held_out_predictions(folds, CLIMBER)
     assert sorted(predictions) == sorted(case.source for case in cases)
     assert all(fold.weights is not None for fold in folds)
+
+
+def test_fits_start_from_the_hand_picked_weights_not_the_fitted_defaults():
+    # The defaults were fitted on every recorded ascent; a held-out fit must not start there.
+    cases = cases_from(ALTERNATING)
+    assert fit(cases, CLIMBER, steps=0)[0] == HAND_PICKED
+    assert CostWeights() != HAND_PICKED
+    for fold in cross_validate(cases, CLIMBER, folds=2):
+        assert fold.default_score == mean_similarity(list(fold.cases), CLIMBER, HAND_PICKED)
