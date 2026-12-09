@@ -41,6 +41,10 @@ skipped: none
 cost: 5.15
 ```
 
+Add `--svg beta.svg` to draw the beta on the board:
+
+<img src="docs/zigzag.svg" alt="A five-move beta drawn on a MoonBoard grid" width="360">
+
 Add `--truth beta.json` to score the result against a recorded beta. The score is
 1 − (edit distance ÷ longer sequence length), reported twice: once comparing hands and holds,
 once comparing the order of holds only.
