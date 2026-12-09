@@ -147,3 +147,55 @@ def test_detect_leds_ignores_a_large_coloured_area():
 
     image = cv2.GaussianBlur(plywood_with_dots([(540, 1700, 200, (255, 60, 30))]), (9, 9), 0)
     assert detect_leds(image) == []
+
+
+def test_coloured_things_beside_the_board_do_not_stop_it_registering():
+    # Thirty stray lights on the walls either side of the board, as in a busy gym.
+    rng = random.Random(3)
+    strays = []
+    for colour in ("green", "blue", "red"):
+        for _ in range(10):
+            beside = Point(
+                rng.choice([rng.uniform(-150, -40), rng.uniform(240, 350)]), rng.uniform(0, 340)
+            )
+            strays.append(Led(colour, WALL_TO_PIXELS.apply(beside), 10))
+    registration = register_from_leds([*strays, *leds_for(PROBLEM)], PROBLEM)
+    assert registration.matched == 6
+    assert registration.explained == 1.0
+    assert_maps_holds(registration)
+
+
+def test_a_camera_that_leaves_real_lights_unexplained_is_rejected():
+    # Six LEDs of PROBLEM plus the eight LEDs of another problem, all on the board: whatever
+    # camera fits PROBLEM, most of what it places on the board is not PROBLEM's.
+    other = problem_from_dict(
+        {
+            "name": "other",
+            "board": "moonboard",
+            "holds": [
+                {"id": "B4", "role": "start"},
+                *({"id": h} for h in ("J6", "C11", "K12", "A16", "D9", "I15", "B13", "J10", "C7")),
+                {"id": "I18", "role": "finish"},
+            ],
+        }
+    )
+    with pytest.raises(RegistrationFailed, match="different problem"):
+        register_from_leds([*leds_for(PROBLEM), *leds_for(other)], PROBLEM)
+
+
+def test_three_hidden_leds_still_register_when_everything_seen_is_explained():
+    big = problem_from_dict(
+        {
+            "name": "big",
+            "board": "moonboard",
+            "holds": [
+                {"id": "J5", "role": "start"},
+                *({"id": h} for h in ("G8", "F10", "F12", "J13", "H16", "G17")),
+                {"id": "D18", "role": "finish"},
+            ],
+        }
+    )
+    seen = [led for led in leds_for(big) if led.colour != "green"][:5]
+    registration = register_from_leds(seen, big)
+    assert (registration.matched, registration.expected) == (5, 8)
+    assert registration.explained == 1.0

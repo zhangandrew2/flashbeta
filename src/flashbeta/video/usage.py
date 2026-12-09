@@ -26,6 +26,7 @@ class UsageSettings:
     dwell_s: float = 0.3  # and has to stay that close for this long
     gap_s: float = 0.2  # a dropout shorter than this does not end a contact
     quick_dwell_s: float = 0.12  # dwell for holds a climber only needs to touch, like the finish
+    switch_margin: float = 3.0  # a hand on one hold moves to a neighbour only if this much nearer
 
 
 @dataclass(frozen=True)
@@ -50,14 +51,31 @@ class ExtractedBeta:
     moves: tuple[Move, ...]
 
 
-def nearest_hold(position: Point, holds: Mapping[str, Point], radius: float) -> str | None:
-    """The hold closest to `position`, if any is within `radius`."""
+def nearest_hold(
+    position: Point,
+    holds: Mapping[str, Point],
+    radius: float,
+    current: str | None = None,
+    switch_margin: float = 0.0,
+) -> str | None:
+    """The hold closest to `position`, if any is within `radius`.
+
+    With `current`, the hand stays on that hold while it is still within the radius, unless
+    another hold is nearer by more than `switch_margin`. Holds on a board are close together,
+    and a tracked hand sitting between two would otherwise flicker from one to the other.
+    """
     best: tuple[float, str] | None = None
     for name, centre in holds.items():
         distance = position.distance_to(centre)
         if distance <= radius and (best is None or distance < best[0]):
             best = (distance, name)
-    return best[1] if best else None
+    if best is None:
+        return None
+    if current is not None and current in holds and current != best[1]:
+        staying = position.distance_to(holds[current])
+        if staying <= radius and staying - best[0] <= switch_margin:
+            return current
+    return best[1]
 
 
 def detect_contacts(
@@ -76,10 +94,11 @@ def detect_contacts(
     for time_s, position in samples:
         if position is None:
             continue
-        hold = nearest_hold(position, holds, settings.radius)
+        last = runs[-1] if runs else None
+        recent = last.hold if last and time_s - last.end_s <= settings.gap_s else None
+        hold = nearest_hold(position, holds, settings.radius, recent, settings.switch_margin)
         if hold is None:
             continue
-        last = runs[-1] if runs else None
         if last and last.hold == hold and time_s - last.end_s <= settings.gap_s:
             runs[-1] = Contact(hold, last.start_s, time_s)
         else:
