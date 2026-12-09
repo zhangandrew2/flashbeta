@@ -1,2 +1,120 @@
 # flashbeta
+
 Photograph a boulder problem and get a suggested move sequence for your height and reach.
+
+In climbing, that sequence is called *beta*. The end goal is a tool that reads the holds from a
+photo and proposes beta sized to the climber. The project is being built in the order that
+removes the most risk first.
+
+## Status
+
+**Working today:** a hand-sequence solver for training boards.
+
+- Give it a problem (a list of holds) and a climber (height and arm span).
+- It returns the cheapest order of hand moves from the start holds to the finish.
+- The search is exact, so the answer is optimal for the cost model. When a beta looks wrong,
+  the cost model is at fault, not the search.
+
+**Not modelled yet:** feet, body position, momentum, and hold direction. Height only sets the
+default arm span until feet are added. The cost weights are starting guesses and have not been
+calibrated against real climbs.
+
+## Try it
+
+```sh
+uv sync
+uv run flashbeta solve examples/zigzag.json --height 175 --span 178
+```
+
+```
+start  L D5  R G5
+ 1  R  F8
+ 2  L  C10
+ 3  R  G12
+ 4  L  E15
+ 5  R  F18
+skipped: none
+cost: 4.99
+```
+
+Add `--truth beta.json` to score the result against a recorded beta. The score is
+1 − (edit distance ÷ longer sequence length), reported twice: once comparing hands and holds,
+once comparing the order of holds only.
+
+### Problem file
+
+```json
+{
+  "name": "my problem",
+  "board": "moonboard",
+  "angle_deg": 40,
+  "holds": [
+    {"id": "D5", "role": "start"},
+    {"id": "F8", "difficulty": 0.2},
+    {"id": "F18", "role": "finish"}
+  ]
+}
+```
+
+- `role` is `start`, `hand` (the default) or `finish`. One or two of each end.
+- `difficulty` runs from 0 (a jug) to 1 (barely holdable). It defaults to 0.
+- `angle_deg` is degrees past vertical: 0 is a vertical wall, 40 is a standard MoonBoard.
+- MoonBoard hold ids (`A1` to `K18`) get their positions from the 20 cm grid. Any other wall
+  uses `"x_cm"` and `"y_cm"` on each hold.
+
+### Recorded beta file
+
+```json
+{"moves": [{"hand": "R", "hold": "F8"}, {"hand": "L", "hold": "C10"}]}
+```
+
+## How the solver scores a move
+
+A move takes one hand to a new hold while the other hand stays put. It is impossible if the two
+hands would end up further apart than 90% of the climber's arm span. Otherwise its cost is the sum
+of:
+
+| Term | What it measures |
+|---|---|
+| Reach | How stretched the hands end up, squared |
+| Hold | How poor the target hold is |
+| Travel | How far the moving hand goes, squared |
+| Cross | How far the moving hand ends up past the other hand |
+| Down | How far the moving hand goes down the wall |
+| Match | A flat cost for bringing both hands onto one hold |
+
+Reach and hold are multiplied by a steepness factor (1 on a vertical wall, about 1.64 at 40°).
+Leaving a marked hold unused adds a fixed penalty, so a climber skips a hold only when it is out
+of reach or far out of the way.
+
+## Roadmap
+
+| Phase | What | State |
+|---|---|---|
+| 1 | Sequence solver on MoonBoard and Kilter Board, scored against real climbs | In progress |
+| 2 | Hold detection on gym photos, with a labelled dataset | Not started |
+| 3 | Beta extracted from climbing video with pose tracking; comparison with vision-language models | Not started |
+
+Next in phase 1: foot placement, Kilter Board layouts, and a first evaluation set of recorded
+betas.
+
+## Prior work
+
+- Duh and Chang, [Recurrent Neural Network for MoonBoard Climbing Route Classification and
+  Generation](https://arxiv.org/abs/2102.01788). Its BetaMove step predicts hand sequences with a
+  beam search and reports matching an expert's sequence on 19 of 20 test problems.
+- Rimbot, Jaggi and Barba, [Using Machine Learning for move sequence visualization and generation
+  in climbing](https://arxiv.org/abs/2503.00458).
+- Maschek and Schedl, [The Way Up: A Dataset for Hold Usage Detection in Sport
+  Climbing](https://openaccess.thecvf.com/content/CVPR2025W/CVSPORTS/papers/Maschek_The_Way_Up_A_Dataset_for_Hold_Usage_Detection_in_CVPRW_2025_paper.pdf).
+- Petashvili and Rodda, [Board-to-Board: Evaluating Moonboard Grade Prediction
+  Generalization](https://arxiv.org/abs/2311.12419).
+
+## Development
+
+```sh
+uv sync
+uv run pre-commit install
+uv run pytest
+uv run ruff check && uv run ruff format --check
+```

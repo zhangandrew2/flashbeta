@@ -1,0 +1,14 @@
+{
+  "name": "zigzag (made-up layout, not a real MoonBoard problem)",
+  "board": "moonboard",
+  "angle_deg": 40,
+  "holds": [
+    {"id": "D5", "role": "start"},
+    {"id": "G5", "role": "start"},
+    {"id": "F8", "difficulty": 0.2},
+    {"id": "C10", "difficulty": 0.4},
+    {"id": "G12", "difficulty": 0.3},
+    {"id": "E15", "difficulty": 0.5},
+    {"id": "F18", "role": "finish"}
+  ]
+}
