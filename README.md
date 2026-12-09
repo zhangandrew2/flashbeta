@@ -157,6 +157,32 @@ Read these with care:
 - In 64 of the 201 ascents, one hand's start was not seen and is assumed to be the start hold
   the rules require.
 
+### A second climber
+
+The fitted weights were then tested on a climber they never saw: 35 ascents by JLimClimb
+(height not given, run at 170 cm), read the same way.
+
+| Method, scored on climber B | Cases | Hands and holds | Holds only | Exact |
+|---|---|---|---|---|
+| flashbeta, hand-picked weights | 35 | 0.694 | 0.778 | 25.7% |
+| flashbeta, weights fitted on climber A | 35 | 0.847 | 0.897 | 57.1% |
+| flashbeta, weights fitted on climber B alone, held out | 35 | 0.781 | 0.864 | 45.7% |
+| flashbeta, fitted on A, on BetaMove's cases | 21 | 0.857 | 0.887 | 57.1% |
+| BetaMove (published predictions) | 21 | 0.754 | 0.830 | 28.6% |
+
+- **The fit transfers.** Climber A's 201 ascents beat a fit on climber B's own 35, so more
+  data from someone else beats a small personal fit.
+- **Height barely matters here.** Running climber B at 160, 170 or 180 cm moves the fitted
+  score between 0.834 and 0.851.
+- **The human ceiling.** On the 31 problems both climbed, the two climbers' sequences agree
+  at 0.914 (22 identical). The solver agrees with them at 0.848 and 0.832.
+- **Caveat.** 31 of climber B's 35 problems are also in climber A's data. With ten global
+  weights the model cannot memorise sequences, but this is a new climber on mostly familiar
+  problems, not new problems.
+- Only 35 of his 102 clips read: his board is filmed steeply from below under bright light,
+  so its LEDs are faint and coloured mats and doors flood the candidates. A wider candidate
+  pool recovered none of the failures and cost climber A's clips, so it was not adopted.
+
 ```sh
 uv run flashbeta extract-batch manifest.json --videos videos/ --catalogue data/moonboard2016 --out extractions/
 uv run flashbeta evaluate extractions/ --catalogue data/moonboard2016 --height 166 --betamove PREDICTIONS
@@ -175,13 +201,36 @@ It finds the LEDs, works out which benchmark problem they belong to, solves it f
 and draws the numbered moves on the photo. Give `--name` if you know the problem, or `--all`
 to search every problem rather than only benchmarks.
 
+It prints how many of the problem's lights it saw. When some are hidden and another problem
+fits the visible ones just as well, it names that problem too and asks for `--name`.
+
+Tested on frames from 120 of the ascent clips above, each searched against all 367
+benchmark problems at three moments:
+
+| Frame | Named right | Tie flagged, right one second | No answer | Wrong |
+|---|---|---|---|---|
+| Board with nobody on it | 120 | 0 | 0 | 0 |
+| Climber on the start holds | 86 | 1 | 33 | 0 |
+| Climber halfway up | 30 | 0 | 88 | 2 |
+
+- Both wrong answers are mid-climb frames where the climber hides so many lights that the real
+  problem never fits.
+- A stricter rule, refusing any problem with more than one light unseen, removed those two but
+  lost 14 of the 120 empty-board frames. It was not adopted.
+- These are frames from phone video, not still photos.
+
 ## Roadmap
 
 | Phase | What | State |
 |---|---|---|
-| 1 | Sequence solver on the MoonBoard, scored against real climbs | In progress |
-| 2 | Hold detection on gym photos, with a labelled dataset | Not started |
-| 3 | Comparison with vision-language models on the same problems | Not started |
+| 1 | Sequence solver on the MoonBoard, scored against real climbs | Working: fitted to 201 ascents, tested on a second climber |
+| 2 | Hold detection on gym photos, with a labelled dataset | Not started: needs labelled photos of set gym problems |
+| 3 | Comparison with vision-language models on the same problems | Not started: needs a model API key |
+
+Next for phase 1: your own filmed climbs as the headline evaluation, and the moves the solver
+still gets wrong most often. Across climber A's 201 ascents, the climber matches hands on a
+hold 50 times and the solver 11, and the climber moves the same hand twice in a row 74 times
+and the solver 5. A single flat cost per match or repeat cannot capture when people do it.
 
 Kilter Board problems are out of scope for now: Kilter's terms of use forbid collecting its
 climb data automatically.
