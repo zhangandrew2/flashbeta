@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from flashbeta.beta import Hand, Move
 from flashbeta.board import MOONBOARD_KICKBOARD_Y_CM, moonboard_hold_id, moonboard_position
 from flashbeta.errors import InvalidProblem
 from flashbeta.problem import Hold, Problem, Role
@@ -89,6 +90,31 @@ def load_hold_scores(left_csv: str | Path, right_csv: str | Path) -> dict[str, t
         by_hand.append(scores)
     left, right = by_hand
     return {hold_id: (left[hold_id], right[hold_id]) for hold_id in left.keys() & right.keys()}
+
+
+def load_betamove_predictions(path: str | Path) -> dict[str, tuple[Move, ...]]:
+    """Hand sequences predicted by BetaMove for the benchmark problems, keyed by problem id.
+
+    The file lists tokens such as "F7-LH". Each hand's first token is where it starts, so only
+    the tokens after that are moves.
+    """
+    with Path(path).open("rb") as handle:
+        try:
+            data = _DataOnly(handle).load()
+        except (pickle.UnpicklingError, EOFError, AttributeError, ValueError, IndexError):
+            raise InvalidProblem(f"{path} is not a readable BetaMove prediction file.") from None
+    predictions = {}
+    for problem_id, tokens in data.items():
+        started: set[Hand] = set()
+        moves = []
+        for token in tokens:
+            hold, _, hand_code = str(token).partition("-")
+            hand = Hand.LEFT if hand_code.upper().startswith("L") else Hand.RIGHT
+            if hand in started:
+                moves.append(Move(hand, hold.upper()))
+            started.add(hand)
+        predictions[str(problem_id)] = tuple(moves)
+    return predictions
 
 
 def to_problem(

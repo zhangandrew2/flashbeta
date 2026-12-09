@@ -29,6 +29,7 @@ class Extraction:
     visible: dict[Hand, float]
     registration: Registration
     issues: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -39,6 +40,7 @@ class Extraction:
             "problem": self.problem,
             "complete": self.complete,
             "issues": list(self.issues),
+            "notes": list(self.notes),
             "start": {"L": self.beta.left_start, "R": self.beta.right_start},
             "moves": [{"hand": m.hand.value, "hold": m.hold} for m in self.beta.moves],
             "contacts": {
@@ -58,14 +60,42 @@ class Extraction:
         }
 
 
+def _assume_starts(
+    problem: Problem, contacts: dict[Hand, list[Contact]]
+) -> tuple[dict[Hand, str | None], dict[Hand, list[Contact]], list[str]]:
+    """Each hand's start hold and the contacts that count as moves.
+
+    A hand normally shows up first on a start hold. When its first clear contact is somewhere
+    else, its time on the start was missed (hands are often hidden by the body while sitting),
+    so it is assumed to have started on the start hold the rules require.
+    """
+    starts = sorted(problem.starts, key=lambda hold: (hold.position.x, hold.position.y))
+    required = {Hand.LEFT: starts[0].id, Hand.RIGHT: starts[-1].id}
+    start_ids = {hold.id for hold in starts}
+    first: dict[Hand, str | None] = {}
+    moves: dict[Hand, list[Contact]] = {}
+    notes = []
+    for hand in _LIMB:
+        seen = contacts[hand]
+        if seen and seen[0].hold in start_ids:
+            first[hand], moves[hand] = seen[0].hold, seen[1:]
+        elif seen:
+            first[hand], moves[hand] = required[hand], seen
+            notes.append(f"{hand.value} hand assumed to start on {required[hand]}")
+        else:
+            first[hand], moves[hand] = None, []
+    return first, moves, notes
+
+
 def read_track(
     track: PoseTrack,
     problem: Problem,
     homography: Homography,
     settings: UsageSettings | None = None,
-) -> tuple[ExtractedBeta, dict[Hand, list[Contact]], dict[Hand, float]]:
+) -> tuple[ExtractedBeta, dict[Hand, list[Contact]], dict[Hand, float], list[str]]:
     """Project the hand tracks onto the wall and read off the holds each hand stopped on."""
     holds = {hold.id: hold.position for hold in problem.holds if hold.role is not Role.FOOT}
+    finishes = frozenset(hold.id for hold in problem.finishes)
     contacts: dict[Hand, list[Contact]] = {}
     visible: dict[Hand, float] = {}
     for hand, limb in _LIMB.items():
@@ -75,18 +105,15 @@ def read_track(
         ]
         seen = sum(point is not None for _, point in samples)
         visible[hand] = seen / len(samples) if samples else 0.0
-        contacts[hand] = detect_contacts(samples, holds, settings)
+        contacts[hand] = detect_contacts(samples, holds, settings, quick=finishes)
+    first, moves, notes = _assume_starts(problem, contacts)
     timed = sorted(
         (contact.start_s, order, Move(hand, contact.hold))
         for order, hand in enumerate(_LIMB)
-        for contact in contacts[hand][1:]
+        for contact in moves[hand]
     )
-    beta = ExtractedBeta(
-        left_start=contacts[Hand.LEFT][0].hold if contacts[Hand.LEFT] else None,
-        right_start=contacts[Hand.RIGHT][0].hold if contacts[Hand.RIGHT] else None,
-        moves=tuple(move for _, _, move in timed),
-    )
-    return beta, contacts, visible
+    beta = ExtractedBeta(first[Hand.LEFT], first[Hand.RIGHT], tuple(m for _, _, m in timed))
+    return beta, contacts, visible, notes
 
 
 def assess(problem: Problem, beta: ExtractedBeta, visible: dict[Hand, float]) -> list[str]:
@@ -100,7 +127,7 @@ def assess(problem: Problem, beta: ExtractedBeta, visible: dict[Hand, float]) ->
         if start is None:
             issues.append(f"{hand.value} hand never settled on a hold")
         elif start not in starts:
-            issues.append(f"{hand.value} hand first seen on {start}, which is not a start hold")
+            issues.append(f"{hand.value} hand starts on {start}, which is not a start hold")
     reached = {move.hold for move in beta.moves} & finishes
     if len(finishes) == 2 and reached != finishes:
         issues.append("both finish holds were not reached")
@@ -127,9 +154,11 @@ def extract_from_video(
         if track_cache is not None:
             track_cache.parent.mkdir(parents=True, exist_ok=True)
             track_cache.write_text(track.to_json())
-    beta, contacts, visible = read_track(track, problem, registration.homography, settings)
+    beta, contacts, visible, notes = read_track(track, problem, registration.homography, settings)
     issues = assess(problem, beta, visible)
-    return Extraction(problem.name, beta, contacts, visible, registration, tuple(issues))
+    return Extraction(
+        problem.name, beta, contacts, visible, registration, tuple(issues), tuple(notes)
+    )
 
 
 def save_extraction(

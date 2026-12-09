@@ -102,3 +102,9 @@ def test_a_hand_never_seen_has_no_start_and_no_moves():
     beta = extract_beta({L: hand_track([("A", 1.0), ("D", 1.0)])}, HOLDS)
     assert beta.right_start is None
     assert beta.moves == (Move(L, "D"),)
+
+
+def test_a_brief_touch_counts_only_on_holds_marked_quick():
+    touch = hand_track([("A", 1.0), ("E", 0.2)])
+    assert holds_of(detect_contacts(touch, HOLDS)) == ["A"]
+    assert holds_of(detect_contacts(touch, HOLDS, quick=frozenset({"E"}))) == ["A", "E"]
