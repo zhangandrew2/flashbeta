@@ -1,0 +1,126 @@
+"""A boulder problem: a set of holds with positions, roles and a wall angle."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from flashbeta.board import Point, moonboard_position, normalise_moonboard_id
+from flashbeta.errors import InvalidProblem
+
+
+class Role(StrEnum):
+    START = "start"
+    HAND = "hand"
+    FINISH = "finish"
+
+
+@dataclass(frozen=True)
+class Hold:
+    """One hold. Difficulty runs from 0 (a jug) to 1 (barely holdable)."""
+
+    id: str
+    position: Point
+    role: Role = Role.HAND
+    difficulty: float = 0.0
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Holds plus the wall angle, in degrees past vertical (0 vertical, 40 a standard MoonBoard)."""
+
+    name: str
+    holds: tuple[Hold, ...]
+    angle_deg: float = 0.0
+    board: str = "custom"
+
+    def __post_init__(self) -> None:
+        seen: set[str] = set()
+        for hold in self.holds:
+            if hold.id in seen:
+                raise InvalidProblem(f"Hold {hold.id} is listed twice. List each hold once.")
+            seen.add(hold.id)
+            if not 0.0 <= hold.difficulty <= 1.0:
+                raise InvalidProblem(
+                    f"Hold {hold.id} has difficulty {hold.difficulty}. "
+                    "Use a value from 0 (jug) to 1 (barely holdable)."
+                )
+        for label, found in (("start", self.starts), ("finish", self.finishes)):
+            if not 1 <= len(found) <= 2:
+                raise InvalidProblem(
+                    f"A problem needs one or two {label} holds, but this one has {len(found)}."
+                )
+
+    @property
+    def starts(self) -> tuple[Hold, ...]:
+        return tuple(hold for hold in self.holds if hold.role is Role.START)
+
+    @property
+    def finishes(self) -> tuple[Hold, ...]:
+        return tuple(hold for hold in self.holds if hold.role is Role.FINISH)
+
+
+def _role(item: Mapping[str, Any]) -> Role:
+    raw = str(item.get("role", Role.HAND.value)).lower()
+    try:
+        return Role(raw)
+    except ValueError:
+        valid = ", ".join(role.value for role in Role)
+        raise InvalidProblem(
+            f"Hold {item.get('id')} has role '{raw}'. Use one of: {valid}."
+        ) from None
+
+
+def _hold_from_dict(item: Mapping[str, Any], board: str) -> Hold:
+    if "id" not in item:
+        raise InvalidProblem("Every hold needs an 'id'.")
+    hold_id = str(item["id"])
+    try:
+        if "x_cm" in item and "y_cm" in item:
+            position = Point(float(item["x_cm"]), float(item["y_cm"]))
+        elif board == "moonboard":
+            hold_id = normalise_moonboard_id(hold_id)
+            position = moonboard_position(hold_id)
+        else:
+            raise InvalidProblem(
+                f"Hold {hold_id} needs x_cm and y_cm: board '{board}' has no built-in layout."
+            )
+        difficulty = float(item.get("difficulty", 0.0))
+    except (TypeError, ValueError):
+        raise InvalidProblem(
+            f"Hold {hold_id} has a position or difficulty that is not a number."
+        ) from None
+    return Hold(id=hold_id, position=position, role=_role(item), difficulty=difficulty)
+
+
+def problem_from_dict(data: Mapping[str, Any]) -> Problem:
+    """Build a problem from the JSON layout shown in examples/."""
+    if not isinstance(data, Mapping) or not isinstance(data.get("holds"), list):
+        raise InvalidProblem("A problem file needs a 'holds' list.")
+    board = str(data.get("board", "custom")).lower()
+    try:
+        angle = float(data.get("angle_deg", 0.0))
+    except (TypeError, ValueError):
+        raise InvalidProblem("angle_deg must be a number of degrees past vertical.") from None
+    holds = tuple(_hold_from_dict(item, board) for item in data["holds"])
+    return Problem(
+        name=str(data.get("name", "untitled")), holds=holds, angle_deg=angle, board=board
+    )
+
+
+def read_json(path: str | Path) -> Any:
+    """Read a JSON file, turning a syntax error into a message for the person who wrote it."""
+    try:
+        return json.loads(Path(path).read_text())
+    except json.JSONDecodeError as error:
+        raise InvalidProblem(
+            f"{path} is not valid JSON (line {error.lineno}). Fix the file and try again."
+        ) from None
+
+
+def load_problem(path: str | Path) -> Problem:
+    return problem_from_dict(read_json(path))
