@@ -222,6 +222,23 @@ def _run_extract_batch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _report_identification(found: list) -> None:
+    """Say which problem the photo was read as, how much of it was seen, and what else fits."""
+    from flashbeta.video.photo import equally_good  # noqa: PLC0415
+
+    best = found[0]
+    seen = best.registration
+    name, grade = best.record["name"], best.record["grade"]
+    print(f"read as: {name} ({grade}), {seen.matched} of {seen.expected} lights seen")
+    ties = equally_good(found)
+    if ties:
+        names = ", ".join(item.record["name"] for item in ties)
+        print(f"The visible lights fit {names} just as well. Give --name to pick the right one.")
+    others = [item for item in found[1:] if all(item is not tie for tie in ties)]
+    for other in others[:2]:
+        print(f"also possible: {other.record['name']} ({other.record['grade']})")
+
+
 def _run_photo(args: argparse.Namespace) -> int:
     try:
         import cv2  # noqa: PLC0415
@@ -248,8 +265,7 @@ def _run_photo(args: argparse.Namespace) -> int:
                 "Try --all, or give the problem with --name."
             )
         problem, registration = found[0].problem, found[0].registration
-        for other in found[1:3]:
-            print(f"also possible: {other.record['name']} ({other.record['grade']})")
+        _report_identification(found)
     climber = Climber(height_cm=args.height, span_cm=args.span)
     beta = solve(problem, climber, _weights_from_args(args))
     print(format_beta(problem, climber, beta))

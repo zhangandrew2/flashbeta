@@ -1,11 +1,12 @@
 import json
 import pickle
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
 from flashbeta.board import moonboard_led_position
-from flashbeta.cli import main
+from flashbeta.cli import _report_identification, main
 from flashbeta.video.homography import Homography
 
 PROBLEM = {
@@ -154,7 +155,7 @@ def test_photo_names_the_lit_problem_and_draws_on_the_image(tmp_path, capsys):
     )
     printed = capsys.readouterr().out
     assert code == 0
-    assert "photo problem" in printed
+    assert "read as: photo problem (6B+), 6 of 6 lights seen" in printed
     assert "start  L F5  R F5" in printed
     assert out.exists()
 
@@ -164,3 +165,22 @@ def test_photo_explains_an_unreadable_image(tmp_path, capsys):
     bad.write_text("nope")
     assert main(["photo", str(bad), "--catalogue", str(tmp_path), "--height", "170"]) == 2
     assert "as an image" in capsys.readouterr().err
+
+
+def test_photo_report_names_a_tie_once_and_keeps_the_other_candidates(capsys):
+    def candidate(name, matched, expected, explained):
+        registration = SimpleNamespace(matched=matched, expected=expected, explained=explained)
+        return SimpleNamespace(record={"name": name, "grade": "6C"}, registration=registration)
+
+    # Ranked by share of LEDs seen: "between" (6 of 8) sits ahead of the tie (5 of 7).
+    best, between, tied = (
+        candidate("best", 5, 6, 1.0),
+        candidate("between", 6, 8, 0.9),
+        candidate("tied", 5, 7, 1.0),
+    )
+    _report_identification([best, between, tied])
+    out = capsys.readouterr().out
+    assert "read as: best (6C), 5 of 6 lights seen" in out
+    assert "The visible lights fit tied just as well" in out
+    assert "also possible: between (6C)" in out
+    assert "also possible: tied" not in out

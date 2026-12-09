@@ -1,9 +1,10 @@
 """Work out the camera-to-wall mapping for a video from the board's lit LEDs.
 
-Two cases. When the problem is known, its LEDs are matched to the detected ones by trying
-assignments and keeping the one that fits a single camera mapping. When the problem is not
-known but the camera is roughly known (from another clip of the same board), the LEDs are
-snapped to the nearest LED positions on the board, which also reveals the problem.
+Two cases. When the problem is known, rough matchings seeded from two LEDs at a time are
+refined into a full camera fit, and the fit is accepted only if most of the lights it places
+on the board belong to the problem. When the problem is not known but the camera is roughly
+known (from another clip of the same board), the LEDs are snapped to the nearest LED
+positions on the board, which also reveals the problem.
 """
 
 from __future__ import annotations
@@ -242,8 +243,9 @@ def _refine(
 def register_from_leds(leds: Sequence[Led], problem: Problem) -> Registration:
     """Find the camera mapping that puts the detected LEDs on this problem's holds.
 
-    The detections may include many things that are not this board's LEDs. A fit is accepted
-    only if it explains nearly all of the problem's LEDs to within a couple of centimetres.
+    The detections may include many things that are not this board's LEDs, and some of the
+    problem's LEDs may be hidden. A fit is accepted when at least five LEDs land within a
+    couple of centimetres and most of the lights it places on the board are the problem's.
     """
     expected = _expected_leds(problem)
     if len(leds) < MIN_MATCHED or len(expected) < MIN_MATCHED:

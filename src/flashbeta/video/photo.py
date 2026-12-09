@@ -22,6 +22,7 @@ _ROLE_BGR = {
     Role.FOOT: (39, 162, 201),
 }
 _HAND_BGR = {Hand.LEFT: (228, 63, 123), Hand.RIGHT: (46, 87, 228)}
+TIE_EXPLAINED_MARGIN = 0.05
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,27 @@ def identify(
             continue
         found.append(Identified(record, problem, registration))
     return sorted(found, key=lambda item: item.rank, reverse=True)
+
+
+def equally_good(found: Sequence[Identified]) -> list[Identified]:
+    """The other problems that fit the photo as well as the best one does.
+
+    When every LED of the best problem is seen, a problem that needs a light nobody can see is
+    the weaker reading, so there is no tie. When some of the best problem's LEDs are hidden
+    (a climber in front of the board), any problem that matches as many of the visible lights,
+    and explains them as well, cannot be told apart from it.
+    """
+    if not found:
+        return []
+    best = found[0].registration
+    if best.matched == best.expected:
+        return []
+    return [
+        item
+        for item in found[1:]
+        if item.registration.matched == best.matched
+        and abs(item.registration.explained - best.explained) < TIE_EXPLAINED_MARGIN
+    ]
 
 
 def draw_beta(image: Any, to_wall: Homography, problem: Problem, beta: Beta | None = None) -> Any:
