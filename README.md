@@ -15,9 +15,13 @@ removes the most risk first.
 - The search is exact, so the answer is optimal for the cost model. When a beta looks wrong,
   the cost model is at fault, not the search.
 
-**Not modelled yet:** feet, body position, momentum, and hold direction. Height only sets the
-default arm span until feet are added. The cost weights are starting guesses and have not been
-calibrated against real climbs.
+- Feet are chosen per hand position: the least awkward foothold among the problem's holds and
+  the kickboard. When none is in range the feet cut loose, at a cost. This is where height
+  matters.
+
+**Not modelled yet:** body position between holds, momentum, and hold direction. The cost
+weights and body proportions are starting guesses and have not been calibrated against real
+climbs.
 
 ## Try it
 
@@ -28,13 +32,13 @@ uv run flashbeta solve examples/zigzag.json --height 175 --span 178
 
 ```
 start  L D5  R G5
- 1  R  F8
- 2  L  C10
- 3  R  G12
- 4  L  E15
- 5  R  F18
+ 1  R  F8    feet: kickboard
+ 2  L  C10   feet: D5
+ 3  R  G12   feet: D5
+ 4  L  E15   feet: F8
+ 5  R  F18   feet: G12
 skipped: none
-cost: 4.99
+cost: 5.15
 ```
 
 Add `--truth beta.json` to score the result against a recorded beta. The score is
@@ -56,9 +60,11 @@ once comparing the order of holds only.
 }
 ```
 
-- `role` is `start`, `hand` (the default) or `finish`. One or two of each end.
+- `role` is `start`, `hand` (the default), `finish` or `foot` (feet only). One or two of each end.
 - `difficulty` runs from 0 (a jug) to 1 (barely holdable). It defaults to 0.
 - `angle_deg` is degrees past vertical: 0 is a vertical wall, 40 is a standard MoonBoard.
+- `kickboard_y_cm` is the height of kickboard footholds. MoonBoard problems get one by default;
+  set it to `null` to remove it.
 - MoonBoard hold ids (`A1` to `K18`) get their positions from the 20 cm grid. Any other wall
   uses `"x_cm"` and `"y_cm"` on each hold.
 
@@ -82,8 +88,10 @@ of:
 | Cross | How far the moving hand ends up past the other hand |
 | Down | How far the moving hand goes down the wall |
 | Match | A flat cost for bringing both hands onto one hold |
+| Feet | How stretched, scrunched or off to the side the best foothold leaves the body |
+| Cut | A flat cost when no foothold is in range and the feet come off |
 
-Reach and hold are multiplied by a steepness factor (1 on a vertical wall, about 1.64 at 40°).
+Reach, hold, feet and cut are multiplied by a steepness factor (1 on a vertical wall, about 1.64 at 40°).
 Leaving a marked hold unused adds a fixed penalty, so a climber skips a hold only when it is out
 of reach or far out of the way.
 
@@ -95,8 +103,7 @@ of reach or far out of the way.
 | 2 | Hold detection on gym photos, with a labelled dataset | Not started |
 | 3 | Beta extracted from climbing video with pose tracking; comparison with vision-language models | Not started |
 
-Next in phase 1: foot placement, Kilter Board layouts, and a first evaluation set of recorded
-betas.
+Next in phase 1: Kilter Board layouts and a first evaluation set of recorded betas.
 
 ## Prior work
 

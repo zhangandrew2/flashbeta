@@ -27,13 +27,18 @@ class Move:
 
 @dataclass(frozen=True)
 class Beta:
-    """Where the hands start, the moves in order, and the holds left unused."""
+    """Where the hands start, the moves in order, and the holds left unused.
+
+    `feet` has one entry per move: the foothold supporting the position after that move,
+    "kickboard", or None when the feet cut loose.
+    """
 
     left_start: str
     right_start: str
     moves: tuple[Move, ...]
     cost: float = 0.0
     skipped: tuple[str, ...] = ()
+    feet: tuple[str | None, ...] = ()
 
 
 def moves_from_dicts(items: Iterable[Mapping[str, Any]]) -> tuple[Move, ...]:

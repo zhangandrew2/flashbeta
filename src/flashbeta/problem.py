@@ -9,7 +9,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from flashbeta.board import Point, moonboard_position, normalise_moonboard_id
+from flashbeta.board import (
+    MOONBOARD_KICKBOARD_Y_CM,
+    Point,
+    moonboard_position,
+    normalise_moonboard_id,
+)
 from flashbeta.errors import InvalidProblem
 
 
@@ -17,6 +22,7 @@ class Role(StrEnum):
     START = "start"
     HAND = "hand"
     FINISH = "finish"
+    FOOT = "foot"
 
 
 @dataclass(frozen=True)
@@ -37,6 +43,7 @@ class Problem:
     holds: tuple[Hold, ...]
     angle_deg: float = 0.0
     board: str = "custom"
+    kickboard_y_cm: float | None = None  # height of the kickboard footholds, if the wall has one
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -108,8 +115,22 @@ def problem_from_dict(data: Mapping[str, Any]) -> Problem:
         raise InvalidProblem("angle_deg must be a number of degrees past vertical.") from None
     holds = tuple(_hold_from_dict(item, board) for item in data["holds"])
     return Problem(
-        name=str(data.get("name", "untitled")), holds=holds, angle_deg=angle, board=board
+        name=str(data.get("name", "untitled")),
+        holds=holds,
+        angle_deg=angle,
+        board=board,
+        kickboard_y_cm=_kickboard(data, board),
     )
+
+
+def _kickboard(data: Mapping[str, Any], board: str) -> float | None:
+    if "kickboard_y_cm" not in data:
+        return MOONBOARD_KICKBOARD_Y_CM if board == "moonboard" else None
+    value = data["kickboard_y_cm"]
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        raise InvalidProblem("kickboard_y_cm must be a number of centimetres, or null.") from None
 
 
 def read_json(path: str | Path) -> Any:

@@ -12,6 +12,8 @@ MOONBOARD_COLUMNS = "ABCDEFGHIJK"
 MOONBOARD_ROWS = 18
 # Moon's build guide marks the t-nut grid every 20 cm in both directions.
 MOONBOARD_SPACING_CM = 20.0
+# Kickboard footholds sit below row 1. One grid step is an approximation, not a measurement.
+MOONBOARD_KICKBOARD_Y_CM = -20.0
 
 _MOONBOARD_ID = re.compile(r"([A-K])([1-9]|1[0-8])")
 

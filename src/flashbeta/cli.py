@@ -36,9 +36,10 @@ def format_beta(problem: Problem, climber: Climber, beta: Beta) -> str:
         f"climber {climber.height_cm:g} cm / span {climber.span_cm:g} cm",
         f"start  L {beta.left_start}  R {beta.right_start}",
     ]
+    feet = beta.feet or (None,) * len(beta.moves)
     lines += [
-        f"{number:>2}  {move.hand.value}  {move.hold}"
-        for number, move in enumerate(beta.moves, start=1)
+        f"{number:>2}  {move.hand.value}  {move.hold:<5} feet: {foot or 'cut loose'}"
+        for number, (move, foot) in enumerate(zip(beta.moves, feet, strict=True), start=1)
     ]
     lines.append(f"skipped: {', '.join(beta.skipped) if beta.skipped else 'none'}")
     lines.append(f"cost: {beta.cost:.2f}")

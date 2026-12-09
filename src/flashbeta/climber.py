@@ -11,6 +11,13 @@ from flashbeta.errors import InvalidProblem
 # 0.9 is a starting assumption, to be calibrated against filmed climbs.
 HAND_DISTANCE_FRACTION = 0.9
 
+# Body length is measured on the wall from the supporting foot to the higher hand, as a fraction
+# of height. Like the span fraction, these are starting assumptions to calibrate against video.
+MAX_BODY_LENGTH_FRACTION = 1.25  # toes to fingertips at full stretch
+COMFORTABLE_BODY_LENGTH_FRACTIONS = (0.6, 0.95)  # no posture cost inside this band
+MIN_FOOT_GAP_FRACTION = 0.2  # a foot must be at least this far below the lower hand
+MAX_FOOT_SIDE_FRACTION = 0.5  # and at most this far to the side of the hands
+
 
 @dataclass(frozen=True)
 class Climber:
