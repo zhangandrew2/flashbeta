@@ -6,6 +6,8 @@ flashbeta moonboard2016 import --scrape FILE --left-scores CSV --right-scores CS
 flashbeta extract VIDEO --catalogue DIR --name "an easy problem" --out RESULT.json
 flashbeta extract-batch MANIFEST.json --videos DIR --catalogue DIR --out DIR
 flashbeta evaluate EXTRACTIONS_DIR --catalogue DIR --height 166 [--betamove FILE]
+flashbeta calibrate EXTRACTIONS_DIR --catalogue DIR --height 166 --out WEIGHTS.json
+flashbeta photo BOARD.jpg --catalogue DIR --height 166 --out ANNOTATED.jpg
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from pathlib import Path
 
 from flashbeta.beta import Beta, load_moves
 from flashbeta.climber import Climber
+from flashbeta.costs import CostWeights, weights_from_dict
 from flashbeta.errors import FlashbetaError, InvalidProblem, NoBetaFound
 from flashbeta.metrics import sequence_similarity
 from flashbeta.moonboard2016 import Catalogue, catalogue_from_scrape, load_hold_scores, load_scrape
@@ -35,12 +38,7 @@ def _add_problem_source(command: argparse.ArgumentParser) -> None:
     command.add_argument("--name", help="Problem name to look up in the catalogue.")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="flashbeta", description="Suggest a move sequence for a boulder problem."
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-
+def _add_solve(commands) -> None:
     solve_cmd = commands.add_parser("solve", help="Find a hand sequence for one climber.")
     _add_problem_source(solve_cmd)
     solve_cmd.add_argument("--height", type=float, required=True, help="Climber height in cm.")
@@ -49,7 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--truth", type=Path, help="A recorded beta (JSON) to score the result against."
     )
     solve_cmd.add_argument("--svg", type=Path, help="Write a diagram of the beta to this file.")
+    solve_cmd.add_argument("--weights", type=Path, help="Cost weights (JSON) from calibrate.")
 
+
+def _add_catalogue(commands) -> None:
     board_cmd = commands.add_parser("moonboard2016", help="Work with the MoonBoard 2016 set.")
     board_actions = board_cmd.add_subparsers(dest="action", required=True)
     import_cmd = board_actions.add_parser("import", help="Build a problem catalogue.")
@@ -58,6 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     import_cmd.add_argument("--right-scores", type=Path, help="Right-hand hold ratings (CSV).")
     import_cmd.add_argument("--out", type=Path, required=True, help="Folder to write to.")
 
+
+def _add_video(commands) -> None:
     extract_cmd = commands.add_parser("extract", help="Read the beta used in a video.")
     extract_cmd.add_argument("video", type=Path, help="Video of one ascent, fixed camera.")
     _add_problem_source(extract_cmd)
@@ -76,13 +79,57 @@ def build_parser() -> argparse.ArgumentParser:
     batch_cmd.add_argument("--stride", type=int, default=1, help="Use every Nth frame.")
     batch_cmd.add_argument("--workers", type=int, default=1, help="Videos to process at once.")
 
+
+def _add_photo(commands) -> None:
+    photo_cmd = commands.add_parser("photo", help="Beta for the problem lit up in a photo.")
+    photo_cmd.add_argument("image", type=Path, help="Photo of a MoonBoard with a problem lit.")
+    photo_cmd.add_argument("--catalogue", type=Path, required=True)
+    photo_cmd.add_argument(
+        "--name", help="Problem name, if you know it. Otherwise it is worked out."
+    )
+    photo_cmd.add_argument(
+        "--all", action="store_true", help="Search every problem, not only benchmarks."
+    )
+    photo_cmd.add_argument("--height", type=float, required=True, help="Climber height in cm.")
+    photo_cmd.add_argument("--span", type=float, help="Arm span in cm. Defaults to height.")
+    photo_cmd.add_argument("--weights", type=Path, help="Cost weights (JSON) from calibrate.")
+    photo_cmd.add_argument("--out", type=Path, help="Write the photo with the beta drawn on it.")
+
+
+def _add_scoring(commands) -> None:
     eval_cmd = commands.add_parser("evaluate", help="Score the solver against recorded betas.")
     eval_cmd.add_argument("extractions", type=Path, help="Folder of extraction results.")
     eval_cmd.add_argument("--catalogue", type=Path, required=True)
     eval_cmd.add_argument("--height", type=float, required=True, help="Climber height in cm.")
     eval_cmd.add_argument("--span", type=float, help="Arm span in cm. Defaults to height.")
     eval_cmd.add_argument("--betamove", type=Path, help="BetaMove prediction file to compare.")
+    eval_cmd.add_argument("--weights", type=Path, help="Cost weights (JSON) from calibrate.")
+
+    fit_cmd = commands.add_parser("calibrate", help="Fit the cost weights to recorded betas.")
+    fit_cmd.add_argument("extractions", type=Path, help="Folder of extraction results.")
+    fit_cmd.add_argument("--catalogue", type=Path, required=True)
+    fit_cmd.add_argument("--height", type=float, required=True, help="Climber height in cm.")
+    fit_cmd.add_argument("--span", type=float, help="Arm span in cm. Defaults to height.")
+    fit_cmd.add_argument("--folds", type=int, default=5, help="Cross-validation folds.")
+    fit_cmd.add_argument("--workers", type=int, default=1, help="Processes to score with.")
+    fit_cmd.add_argument("--out", type=Path, help="Write the fitted weights to this file.")
+    fit_cmd.add_argument("--betamove", type=Path, help="BetaMove prediction file to compare.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="flashbeta", description="Suggest a move sequence for a boulder problem."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    for add in (_add_solve, _add_catalogue, _add_video, _add_photo, _add_scoring):
+        add(commands)
     return parser
+
+
+def _weights_from_args(args: argparse.Namespace) -> CostWeights | None:
+    if getattr(args, "weights", None) is None:
+        return None
+    return weights_from_dict(read_json(args.weights))
 
 
 def _problem_from_args(args: argparse.Namespace) -> Problem:
@@ -112,7 +159,7 @@ def format_beta(problem: Problem, climber: Climber, beta: Beta) -> str:
 def _run_solve(args: argparse.Namespace) -> int:
     problem = _problem_from_args(args)
     climber = Climber(height_cm=args.height, span_cm=args.span)
-    beta = solve(problem, climber)
+    beta = solve(problem, climber, _weights_from_args(args))
     print(format_beta(problem, climber, beta))
     if args.svg:
         args.svg.write_text(render_svg(problem, beta))
@@ -175,9 +222,47 @@ def _run_extract_batch(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_evaluate(args: argparse.Namespace) -> int:
-    from flashbeta.evaluate import HEADER, evaluate, load_cases  # noqa: PLC0415
-    from flashbeta.moonboard2016 import find, load_betamove_predictions, to_problem  # noqa: PLC0415
+def _run_photo(args: argparse.Namespace) -> int:
+    try:
+        import cv2  # noqa: PLC0415
+
+        from flashbeta.video.leds import detect_leds  # noqa: PLC0415
+        from flashbeta.video.photo import draw_beta, identify  # noqa: PLC0415
+        from flashbeta.video.register import register_from_leds  # noqa: PLC0415
+    except ImportError:
+        raise FlashbetaError(_VIDEO_HINT) from None
+    image = cv2.imread(str(args.image))
+    if image is None:
+        raise FlashbetaError(f"Could not read {args.image} as an image.")
+    catalogue = Catalogue.load(args.catalogue)
+    leds = detect_leds(image)
+    if args.name:
+        problem = catalogue.problem(args.name)
+        registration = register_from_leds(leds, problem)
+    else:
+        pool = [r for r in catalogue.records if args.all or r["benchmark"]]
+        found = identify(leds, pool, catalogue.scores)
+        if not found:
+            raise FlashbetaError(
+                "No problem in the catalogue matches the lights in this photo. "
+                "Try --all, or give the problem with --name."
+            )
+        problem, registration = found[0].problem, found[0].registration
+        for other in found[1:3]:
+            print(f"also possible: {other.record['name']} ({other.record['grade']})")
+    climber = Climber(height_cm=args.height, span_cm=args.span)
+    beta = solve(problem, climber, _weights_from_args(args))
+    print(format_beta(problem, climber, beta))
+    if args.out:
+        cv2.imwrite(str(args.out), draw_beta(image, registration.homography, problem, beta))
+        print(f"photo: {args.out}")
+    return 0
+
+
+def _recorded_cases(args: argparse.Namespace) -> list:
+    """Complete extractions in a folder, each paired with its catalogue problem."""
+    from flashbeta.evaluate import load_cases  # noqa: PLC0415
+    from flashbeta.moonboard2016 import find, to_problem  # noqa: PLC0415
 
     catalogue = Catalogue.load(args.catalogue)
     by_id = {record["id"]: record for record in catalogue.records}
@@ -191,11 +276,20 @@ def _run_evaluate(args: argparse.Namespace) -> int:
     cases = load_cases(args.extractions, problem_for)
     if not cases:
         raise InvalidProblem(f"No complete extractions found in {args.extractions}.")
+    return cases
+
+
+def _run_evaluate(args: argparse.Namespace) -> int:
+    from flashbeta.evaluate import HEADER, evaluate  # noqa: PLC0415
+    from flashbeta.moonboard2016 import load_betamove_predictions  # noqa: PLC0415
+
+    cases = _recorded_cases(args)
     climber = Climber(height_cm=args.height, span_cm=args.span)
+    weights = _weights_from_args(args)
 
     def solver(case):
         try:
-            return solve(case.problem, climber).moves
+            return solve(case.problem, climber, weights).moves
         except NoBetaFound:
             return None
 
@@ -209,12 +303,65 @@ def _run_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_held_out(cases: list, folds: list, climber: Climber, betamove: Path | None) -> None:
+    """Score each case with weights fitted without it, next to the defaults and BetaMove."""
+    from flashbeta.calibrate import held_out_predictions  # noqa: PLC0415
+    from flashbeta.evaluate import HEADER, evaluate  # noqa: PLC0415
+    from flashbeta.moonboard2016 import load_betamove_predictions  # noqa: PLC0415
+
+    fitted = held_out_predictions(folds, climber)
+
+    def default(case):
+        try:
+            return solve(case.problem, climber).moves
+        except NoBetaFound:
+            return None
+
+    print(HEADER)
+    print(evaluate(cases, default)[0].row("default weights"))
+    print(evaluate(cases, lambda case: fitted.get(case.source))[0].row("fitted, held out"))
+    if betamove:
+        published = load_betamove_predictions(betamove)
+        shared = [case for case in cases if case.key in published]
+        print(
+            evaluate(shared, lambda case: fitted.get(case.source))[0].row("  on BetaMove's cases")
+        )
+        print(evaluate(shared, lambda case: published[case.key])[0].row("BetaMove (published)"))
+
+
+def _run_calibrate(args: argparse.Namespace) -> int:
+    import json  # noqa: PLC0415
+
+    from flashbeta.calibrate import cross_validate, fit, weights_to_dict  # noqa: PLC0415
+
+    cases = _recorded_cases(args)
+    climber = Climber(height_cm=args.height, span_cm=args.span)
+    folds = cross_validate(cases, climber, folds=args.folds, workers=args.workers)
+    print(f"{'fold':<6} {'held out':>8} {'default':>8} {'fitted':>8} {'train':>8}")
+    for number, fold in enumerate(folds, start=1):
+        print(
+            f"{number:<6} {fold.held_out:>8} {fold.default_score:>8.3f} "
+            f"{fold.fitted_score:>8.3f} {fold.train_score:>8.3f}"
+        )
+    _print_held_out(cases, folds, climber, args.betamove)
+    weights, score = fit(cases, climber, workers=args.workers)
+    print(f"fit on all {len(cases)} cases: {score:.3f}")
+    saved = weights_to_dict(weights)
+    print(json.dumps(saved))
+    if args.out:
+        args.out.write_text(json.dumps(saved, indent=1))
+        print(f"weights: {args.out}")
+    return 0
+
+
 _RUNNERS = {
     "solve": _run_solve,
     "moonboard2016": _run_import,
     "extract": _run_extract,
     "extract-batch": _run_extract_batch,
     "evaluate": _run_evaluate,
+    "calibrate": _run_calibrate,
+    "photo": _run_photo,
 }
 
 

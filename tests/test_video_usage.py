@@ -108,3 +108,16 @@ def test_a_brief_touch_counts_only_on_holds_marked_quick():
     touch = hand_track([("A", 1.0), ("E", 0.2)])
     assert holds_of(detect_contacts(touch, HOLDS)) == ["A"]
     assert holds_of(detect_contacts(touch, HOLDS, quick=frozenset({"E"}))) == ["A", "E"]
+
+
+def test_a_hand_between_two_close_holds_does_not_flicker_between_them():
+    close = {"low": Point(40, 240), "high": Point(40, 260)}
+    # Settled just nearer "low", with jitter that crosses the midpoint again and again.
+    wobble = [(i / FPS, Point(40, 249.5 + (1.5 if i % 2 else -1.5))) for i in range(90)]
+    assert holds_of(detect_contacts(wobble, close)) == ["low"]
+
+
+def test_a_hand_that_clearly_moves_to_the_neighbour_does_switch():
+    close = {"low": Point(40, 240), "high": Point(40, 260)}
+    samples = [(i / FPS, Point(40, 242 if i < 45 else 259)) for i in range(90)]
+    assert holds_of(detect_contacts(samples, close)) == ["low", "high"]

@@ -1,3 +1,5 @@
+import json
+
 from flashbeta.beta import Hand, Move
 from flashbeta.board import moonboard_position
 from flashbeta.problem import problem_from_dict
@@ -82,3 +84,33 @@ def test_a_hand_first_seen_off_the_start_is_assumed_to_have_started_on_it():
     assert beta.moves == (Move(R, "H10"), Move(L, "E8"), Move(L, "G13"))
     assert notes == ["R hand assumed to start on F5"]
     assert assess(PROBLEM, beta, visible) == []
+
+
+def test_a_sequence_that_jumps_the_whole_board_is_flagged_as_missing_moves():
+    tall = problem_from_dict(
+        {
+            "name": "tall",
+            "board": "moonboard",
+            "holds": [
+                {"id": "F5", "role": "start"},
+                {"id": "E10"},
+                {"id": "I18", "role": "finish"},
+            ],
+        }
+    )
+    beta = ExtractedBeta("F5", "F5", (Move(R, "I18"),))
+    issues = assess(tall, beta, {L: 0.9, R: 0.9})
+    assert len(issues) == 1
+    assert "moves missing" in issues[0]
+
+
+def test_a_saved_board_location_is_reused_instead_of_reading_the_video(tmp_path):
+    from flashbeta.video.extract import _cached_registration  # noqa: PLC0415
+
+    cache = tmp_path / "registration.json"
+    matrix = [list(row) for row in WALL_TO_PIXELS.inverse().matrix]
+    cache.write_text(json.dumps({"matrix": matrix, "error_cm": 0.4, "matched": 6, "expected": 6}))
+    # The video path does not exist: reading it would fail, so the cache must have been used.
+    registration = _cached_registration(tmp_path / "missing.mp4", PROBLEM, cache)
+    assert (registration.error_cm, registration.matched) == (0.4, 6)
+    assert registration.homography.matrix == WALL_TO_PIXELS.inverse().matrix

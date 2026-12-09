@@ -3,27 +3,49 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from flashbeta.beta import Hand
 from flashbeta.climber import Climber
+from flashbeta.errors import InvalidProblem
 from flashbeta.posture import best_foothold
 from flashbeta.problem import Hold, Problem
 
 
 @dataclass(frozen=True)
 class CostWeights:
-    """Relative weight of each term in a move's cost. Uncalibrated starting values."""
+    """Relative weight of each term in a move's cost.
+
+    The defaults were fitted to 201 recorded ascents of MoonBoard 2016 benchmarks by one
+    climber (166 cm tall, 166 cm span), read from video. On problems held out of the fit they
+    score 0.857 similarity against 0.779 for the hand-picked values they replaced. They
+    describe that climber on that board, and are a starting point for anyone else.
+    """
 
     reach: float = 1.0  # how stretched the hands end up, squared
     travel: float = 0.5  # how far the moving hand goes, squared: one long move costs more than two
-    cross: float = 2.0  # how far the moving hand ends up past the other hand
+    cross: float = 3.0  # how far the moving hand ends up past the other hand
     down: float = 1.0  # how far the moving hand goes down the wall
-    hold: float = 1.0  # how poor the target hold is
-    match: float = 0.3  # flat cost of bringing both hands onto one hold
+    hold: float = 1.5  # how poor the target hold is
+    match: float = 0.34  # flat cost of bringing both hands onto one hold
     skip: float = 3.0  # leaving a marked hand hold unused
-    feet: float = 1.0  # how awkward the best foothold is for the new hand position
-    cut: float = 2.0  # no usable foothold: the feet come off the wall
+    feet: float = 0.75  # how awkward the best foothold is for the new hand position
+    cut: float = 1.0  # no usable foothold: the feet come off the wall
+    bump: float = 1.0  # moving the same hand twice in a row instead of alternating
+
+
+def weights_from_dict(data: dict[str, float]) -> CostWeights:
+    """Weights from a saved file. Names that are not weights are an error, not ignored."""
+    known = {field.name for field in fields(CostWeights)}
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise InvalidProblem(
+            f"Unknown weight '{unknown[0]}'. The weights are: {', '.join(sorted(known))}."
+        )
+    try:
+        return CostWeights(**{name: float(value) for name, value in data.items()})
+    except (TypeError, ValueError):
+        raise InvalidProblem("Every weight must be a number.") from None
 
 
 def steepness(angle_deg: float) -> float:
@@ -95,8 +117,13 @@ class CostModel:
                 self._support[key] = min(standing, cut, key=lambda support: support.cost)
         return self._support[key]
 
-    def step(self, hand: Hand, origin: int, target: int, other: int) -> float | None:
-        """Full cost of one move, or None when the hands cannot span it."""
+    def step(
+        self, hand: Hand, origin: int, target: int, other: int, previous: Hand | None = None
+    ) -> float | None:
+        """Full cost of one move, or None when the hands cannot span it.
+
+        `previous` is the hand that made the move before this one, if any.
+        """
         holds = self.problem.holds
         hands = move_cost(
             hand,
@@ -110,4 +137,5 @@ class CostModel:
         if hands is None:
             return None
         left, right = (target, other) if hand is Hand.LEFT else (other, target)
-        return hands + self.support(left, right).cost
+        repeat = self.weights.bump if previous is hand else 0.0
+        return hands + self.support(left, right).cost + repeat

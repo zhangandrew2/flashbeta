@@ -20,8 +20,7 @@ removes the most risk first.
   matters.
 
 **Not modelled yet:** body position between holds, momentum, and hold direction. The cost
-weights and body proportions are starting guesses and have not been calibrated against real
-climbs.
+weights are fitted to recorded ascents (see Results). The body proportions are still guesses.
 
 ## Try it
 
@@ -38,7 +37,7 @@ start  L D5  R G5
  4  L  E15   feet: F8
  5  R  F18   feet: G12
 skipped: none
-cost: 5.21
+cost: 6.32
 ```
 
 Add `--svg beta.svg` to draw the beta on the board:
@@ -95,6 +94,7 @@ of:
 | Match | A flat cost for bringing both hands onto one hold |
 | Feet | How stretched, scrunched or off to the side the best foothold leaves the body |
 | Cut | A flat cost when no foothold is in range and the feet come off |
+| Bump | A flat cost for moving the same hand twice in a row |
 
 Reach, hold, feet and cut are multiplied by a steepness factor (1 on a vertical wall, about 1.64 at 40°).
 Leaving a marked hold unused adds a fixed penalty, so a climber skips a hold only when it is out
@@ -128,33 +128,52 @@ your own download and are not copied into this repository.
 
 ## Results so far
 
-Ground truth: 209 ascents of MoonBoard 2016 benchmark problems (205 distinct problems, 6B+ to
+Ground truth: 201 ascents of MoonBoard 2016 benchmark problems (200 distinct problems, 6B+ to
 7C) read from publicly posted fixed-camera clips, nearly all by one climber who gives his height
-and span as 166 cm. Of 279 clips processed, 209 read as full ascents. I checked six of them at
+and span as 166 cm. Of 279 clips processed, 201 read as full ascents. I checked six of them at
 random against the footage, frame by frame: all 45 contacts matched.
 
 | Method | Cases | Hands and holds | Holds only | Exact |
 |---|---|---|---|---|
-| flashbeta solver, uncalibrated | 209 | 0.774 | 0.834 | 43.1% |
-| flashbeta solver, on BetaMove's cases | 166 | 0.779 | 0.842 | 45.2% |
-| BetaMove (published predictions) | 166 | 0.811 | 0.874 | 47.6% |
+| flashbeta, hand-picked weights | 201 | 0.779 | 0.839 | 42.8% |
+| flashbeta, fitted weights, held out | 201 | 0.857 | 0.906 | 57.2% |
+| flashbeta, fitted, on BetaMove's cases | 159 | 0.859 | 0.911 | 58.5% |
+| BetaMove (published predictions) | 159 | 0.814 | 0.878 | 47.8% |
 
-The score is 1 − edit distance ÷ longer length. Every sequence is cut at the first hold of the
-finish, because a climber then matches it and a predictor does not.
+- **Score:** 1 − edit distance ÷ longer length. Every sequence is cut at the first hold of the
+  finish, because a climber then matches it and a predictor does not.
+- **Held out:** five-fold cross-validation by problem. Each ascent is scored with weights
+  fitted on the other four folds. Every fold improved on the hand-picked weights.
+- **Against BetaMove:** on the 159 shared cases the fitted solver is better on 44, equal on
+  94 and worse on 21. The mean difference is 0.046 (95% bootstrap interval 0.013 to 0.079).
 
 Read these with care:
 
-- The solver's weights have not been fitted yet. BetaMove's were tuned by its authors.
+- The weights were fitted to one climber, so part of the gain is learning how he climbs.
+  BetaMove was tuned by its authors to a different expert.
 - BetaMove reported 19 of 20 exact matches against one expert's predicted sequences. Against
   what this climber actually did, it matches exactly on 48%.
 - The ground truth is itself machine-read, from one climber on one board set.
-- In 70 of the 209 ascents, one hand's start was not seen and is assumed to be the start hold
+- In 64 of the 201 ascents, one hand's start was not seen and is assumed to be the start hold
   the rules require.
 
 ```sh
 uv run flashbeta extract-batch manifest.json --videos videos/ --catalogue data/moonboard2016 --out extractions/
 uv run flashbeta evaluate extractions/ --catalogue data/moonboard2016 --height 166 --betamove PREDICTIONS
+uv run flashbeta calibrate extractions/ --catalogue data/moonboard2016 --height 166 --out weights.json
 ```
+
+## From a photo
+
+On a MoonBoard the lit LEDs say which problem is set, so a single photo is enough:
+
+```sh
+uv run flashbeta photo board.jpg --catalogue data/moonboard2016 --height 166 --out beta.jpg
+```
+
+It finds the LEDs, works out which benchmark problem they belong to, solves it for your size
+and draws the numbered moves on the photo. Give `--name` if you know the problem, or `--all`
+to search every problem rather than only benchmarks.
 
 ## Roadmap
 

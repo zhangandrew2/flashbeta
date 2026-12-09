@@ -123,7 +123,7 @@ def brute_force_cost(problem, climber, weights):
     optional = [i for i, h in enumerate(problem.holds) if h.role is Role.HAND]
     best = float("inf")
 
-    def walk(left, right, used, cost):
+    def walk(left, right, used, cost, previous=None):
         nonlocal best
         done = {left, right} == finishes if len(finishes) == 2 else bool({left, right} & finishes)
         if done:
@@ -134,11 +134,11 @@ def brute_force_cost(problem, climber, weights):
             origin, other = (left, right) if hand is L else (right, left)
             if target == origin or (target in used and target != other):
                 continue
-            step = model.step(hand, origin, target, other)
+            step = model.step(hand, origin, target, other, previous)
             if step is None:
                 continue
             new_left, new_right = (target, right) if hand is L else (left, target)
-            walk(new_left, new_right, used | {target}, cost + step)
+            walk(new_left, new_right, used | {target}, cost + step, hand)
 
     first, last = index[starts[0].id], index[starts[-1].id]
     walk(first, last, {first, last}, 0.0)
@@ -154,9 +154,10 @@ def brute_force_cost(problem, climber, weights):
         ("F5:start", "C3:foot", "F9", "I7:foot", "F13:finish"),
     ],
 )
-def test_solver_cost_matches_exhaustive_search(specs):
+@pytest.mark.parametrize("bump", [0.0, 0.8])
+def test_solver_cost_matches_exhaustive_search(specs, bump):
     problem = moonboard(*specs)
-    weights = CostWeights()
+    weights = CostWeights(bump=bump)
     beta = solve(problem, AVERAGE, weights)
     assert beta.cost == pytest.approx(brute_force_cost(problem, AVERAGE, weights))
 
@@ -200,3 +201,16 @@ def test_a_short_climber_cuts_loose_where_a_tall_one_keeps_a_foot_on():
     assert tall.feet == ("toe",)
     assert short.feet == (None,)
     assert short.cost > tall.cost
+
+
+def test_a_bump_penalty_makes_the_hands_alternate():
+    # Three holds up the right-hand side: one hand can walk up them all, or the hands can swap.
+    problem = moonboard("G4:start", "H7", "H10", "H13", "H16:finish")
+    free = solve(problem, AVERAGE, CostWeights(bump=0.0, match=5.0))
+    strict = solve(problem, AVERAGE, CostWeights(bump=3.0, match=5.0))
+
+    def repeats(beta):
+        return sum(a.hand is b.hand for a, b in zip(beta.moves, beta.moves[1:], strict=False))
+
+    assert repeats(strict) <= repeats(free)
+    assert repeats(strict) == 0

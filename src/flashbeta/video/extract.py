@@ -17,6 +17,8 @@ from flashbeta.video.usage import Contact, ExtractedBeta, UsageSettings, detect_
 
 _LIMB = {Hand.LEFT: "left_hand", Hand.RIGHT: "right_hand"}
 MIN_VISIBLE = 0.3
+# Nobody holds two holds this far apart. A sequence that asks for it has missed moves.
+IMPOSSIBLE_SPAN_CM = 215.0
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class Extraction:
                 "error_cm": round(self.registration.error_cm, 2),
                 "matched": self.registration.matched,
                 "expected": self.registration.expected,
+                "explained": round(self.registration.explained, 3),
                 "matrix": [list(row) for row in self.registration.homography.matrix],
             },
         }
@@ -128,12 +131,55 @@ def assess(problem: Problem, beta: ExtractedBeta, visible: dict[Hand, float]) ->
             issues.append(f"{hand.value} hand never settled on a hold")
         elif start not in starts:
             issues.append(f"{hand.value} hand starts on {start}, which is not a start hold")
+    issues += _impossible_positions(problem, beta)
     reached = {move.hold for move in beta.moves} & finishes
     if len(finishes) == 2 and reached != finishes:
         issues.append("both finish holds were not reached")
     elif not reached:
         issues.append("no hand reached the finish hold")
     return issues
+
+
+def _impossible_positions(problem: Problem, beta: ExtractedBeta) -> list[str]:
+    """Flag a sequence in which the two hands end up further apart than a person can reach."""
+    position = {hold.id: hold.position for hold in problem.holds}
+    hands = {Hand.LEFT: beta.left_start, Hand.RIGHT: beta.right_start}
+    for move in beta.moves:
+        hands[move.hand] = move.hold
+        left, right = hands[Hand.LEFT], hands[Hand.RIGHT]
+        if left in position and right in position:
+            apart = position[left].distance_to(position[right])
+            if apart > IMPOSSIBLE_SPAN_CM:
+                return [f"hands end up {apart:.0f} cm apart on {left} and {right}: moves missing"]
+    return []
+
+
+def _cached_registration(video: Path, problem: Problem, cache: Path | None) -> Registration:
+    if cache is not None and cache.exists():
+        saved = json.loads(cache.read_text())
+        matrix = tuple(tuple(row) for row in saved["matrix"])
+        return Registration(
+            Homography(matrix),
+            saved["error_cm"],
+            saved["matched"],
+            saved["expected"],
+            saved.get("explained", 1.0),
+        )
+    registration = register_from_leds(detect_leds(median_frame(video)), problem)
+    if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(
+            json.dumps(
+                {
+                    "matrix": [list(row) for row in registration.homography.matrix],
+                    "error_cm": registration.error_cm,
+                    "matched": registration.matched,
+                    "expected": registration.expected,
+                    "explained": registration.explained,
+                }
+            )
+        )
+    return registration
 
 
 def extract_from_video(
@@ -143,10 +189,14 @@ def extract_from_video(
     model_dir: Path,
     stride: int = 1,
     track_cache: Path | None = None,
+    registration_cache: Path | None = None,
     settings: UsageSettings | None = None,
 ) -> Extraction:
-    """Locate the board from its LEDs, track the climber and read the beta."""
-    registration = register_from_leds(detect_leds(median_frame(video)), problem)
+    """Locate the board from its LEDs, track the climber and read the beta.
+
+    Both slow steps can be cached to a file: locating the board, and tracking the climber.
+    """
+    registration = _cached_registration(video, problem, registration_cache)
     if track_cache is not None and track_cache.exists():
         track = PoseTrack.from_json(track_cache.read_text())
     else:

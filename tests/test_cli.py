@@ -1,7 +1,12 @@
 import json
 import pickle
 
+import cv2
+import numpy as np
+
+from flashbeta.board import moonboard_led_position
 from flashbeta.cli import main
+from flashbeta.video.homography import Homography
 
 PROBLEM = {
     "name": "cli-test",
@@ -106,3 +111,56 @@ def test_import_then_solve_by_name(tmp_path, capsys):
 def test_solve_without_a_problem_source_explains_what_is_needed(capsys):
     assert main(["solve", "--height", "175"]) == 2
     assert "--catalogue and --name" in capsys.readouterr().err
+
+
+def test_solve_accepts_saved_weights_and_rejects_a_bad_weights_file(tmp_path, capsys):
+    problem = write(tmp_path, "p.json", PROBLEM)
+    good = write(tmp_path, "w.json", {"skip": 0.5, "bump": 0.4})
+    assert main(["solve", problem, "--height", "175", "--weights", good]) == 0
+    capsys.readouterr()
+    bad = write(tmp_path, "bad.json", {"skipping": 1})
+    assert main(["solve", problem, "--height", "175", "--weights", bad]) == 2
+    assert "Unknown weight 'skipping'" in capsys.readouterr().err
+
+
+def test_photo_names_the_lit_problem_and_draws_on_the_image(tmp_path, capsys):
+    raw = {
+        "1": {
+            "url": "https://moonboard.com/Problems/View/1/photo-problem",
+            "start": [[5, 4]],
+            "mid": [[4, 7], [7, 9], [6, 12], [4, 14]],
+            "end": [[6, 17]],
+            "grade": "6B+",
+            "is_benchmark": True,
+            "repeats": 5,
+        }
+    }
+    scrape = tmp_path / "scrape"
+    scrape.write_bytes(pickle.dumps(raw))
+    catalogue = str(tmp_path / "cat")
+    assert main(["moonboard2016", "import", "--scrape", str(scrape), "--out", catalogue]) == 0
+    camera = Homography(((4.6, 0.5, 90.0), (-0.3, -4.9, 1750.0), (0.0003, -0.0006, 1.0)))
+    image = np.full((1920, 1080, 3), (150, 190, 215), dtype=np.uint8)
+    lights = [("F5", (40, 255, 40)), ("G18", (30, 30, 255))]
+    lights += [(hold, (255, 60, 30)) for hold in ("E8", "H10", "G13", "E15")]
+    for hold, bgr in lights:
+        pixel = camera.apply(moonboard_led_position(hold))
+        cv2.circle(image, (int(pixel.x), int(pixel.y)), 7, bgr, -1)
+    photo, out = tmp_path / "board.png", tmp_path / "beta.png"
+    cv2.imwrite(str(photo), image)
+    capsys.readouterr()
+    code = main(
+        ["photo", str(photo), "--catalogue", catalogue, "--height", "170", "--out", str(out)]
+    )
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert "photo problem" in printed
+    assert "start  L F5  R F5" in printed
+    assert out.exists()
+
+
+def test_photo_explains_an_unreadable_image(tmp_path, capsys):
+    bad = tmp_path / "not-an-image.jpg"
+    bad.write_text("nope")
+    assert main(["photo", str(bad), "--catalogue", str(tmp_path), "--height", "170"]) == 2
+    assert "as an image" in capsys.readouterr().err

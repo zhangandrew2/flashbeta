@@ -8,12 +8,15 @@ snapped to the nearest LED positions on the board, which also reveals the proble
 
 from __future__ import annotations
 
+import cmath
 import itertools
-from collections.abc import Sequence
+import math
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from flashbeta.board import (
     MOONBOARD_COLUMNS,
+    MOONBOARD_LED_DROP_CM,
     MOONBOARD_ROWS,
     Point,
     moonboard_hold_id,
@@ -27,7 +30,18 @@ from flashbeta.video.leds import Led
 
 MIN_MATCHED = 5  # four points always fit exactly, so a fifth is needed to trust the mapping
 MATCH_TOLERANCE_CM = 6.0
-MAX_ERROR_CM = 3.0
+MAX_ERROR_CM = 2.0
+# With some LEDs unmatched there is less evidence, so the fit has to be tighter.
+MAX_PARTIAL_ERROR_CM = 1.0
+# Measured on 60 real clips: with the right problem the share was never below 0.67; with a
+# deliberately wrong problem, the one fit that got this far scored 0.19.
+MIN_EXPLAINED_SHARE = 0.6
+_EXPLAINED_WITHIN_CM = 3.0
+_BOARD_MARGIN_CM = 12.0
+SEED_TOLERANCE_CM = 22.0  # how far off a rough two-point guess may put an LED
+MAX_SEED_ROTATION_DEG = 40.0
+MAX_SEED_PAIRS = 14
+_REFINE_ROUNDS = 4
 SNAP_TOLERANCE_CM = 7.0
 _GOOD_ENOUGH_CM = 1.0
 _MAX_SIDE_RATIO = 3.0  # opposite board edges differ by at most this factor in the image
@@ -46,6 +60,7 @@ class Registration:
     error_cm: float
     matched: int
     expected: int
+    explained: float = 1.0  # share of on-board detections that are the problem's LEDs
 
 
 def _expected_leds(problem: Problem) -> list[tuple[Role, Point]]:
@@ -123,17 +138,113 @@ def _greedy_match(
     return pairs
 
 
-def _hypotheses(expected: Sequence[tuple[Role, Point]], leds: Sequence[Led]):
-    """Every way to pair four expected LEDs with four detections of the right colours."""
-    for chosen in itertools.combinations(range(len(expected)), 4):
-        options = [[j for j, led in enumerate(leds) if led.role is expected[i][0]] for i in chosen]
-        for picks in itertools.product(*options):
-            if len(set(picks)) == 4:
-                yield chosen, picks
+def _explained_share(
+    homography: Homography, expected: Sequence[tuple[Role, Point]], leds: Sequence[Led]
+) -> float:
+    """Of the detections this camera places on the board, the share that are the problem's LEDs.
+
+    The decisive check. Some of a problem's LEDs are often hidden behind the climber, so a
+    correct camera may match only five of nine. But under a correct camera, nearly everything
+    that lands on the board is one of the problem's LEDs. Under a wrong one, the real LEDs
+    land on the board in places the problem cannot account for.
+    """
+    left, right = -_BOARD_MARGIN_CM, moonboard_position("K1").x + _BOARD_MARGIN_CM
+    bottom = -MOONBOARD_LED_DROP_CM - _BOARD_MARGIN_CM
+    top = moonboard_position("A18").y + _BOARD_MARGIN_CM
+    on_board = explained = 0
+    for led in leds:
+        try:
+            wall = homography.apply(led.position)
+        except InvalidProblem:
+            continue
+        if left <= wall.x <= right and bottom <= wall.y <= top:
+            on_board += 1
+            explained += any(wall.distance_to(site) <= _EXPLAINED_WITHIN_CM for _, site in expected)
+    return explained / on_board if on_board else 0.0
+
+
+def _seed_guesses(
+    expected: Sequence[tuple[Role, Point]], leds: Sequence[Led]
+) -> Iterator[list[tuple[int, int, float]]]:
+    """Rough matchings from two LEDs at a time.
+
+    Two correspondences fix a scaled rotation. That ignores perspective, so it only roughly
+    predicts where the other LEDs are, but roughly is enough to pick out which detections
+    belong to the board. Each guess is then refined with a full camera fit.
+    """
+    flipped = [complex(led.position.x, -led.position.y) for led in leds]
+    wall = [complex(point.x, point.y) for _, point in expected]
+    pairs = sorted(
+        itertools.combinations(range(len(expected)), 2),
+        key=lambda pair: -abs(wall[pair[0]] - wall[pair[1]]),
+    )[:MAX_SEED_PAIRS]
+    max_turn = math.radians(MAX_SEED_ROTATION_DEG)
+    for a, b in pairs:
+        for i, j in itertools.permutations(range(len(leds)), 2):
+            if leds[i].role is not expected[a][0] or leds[j].role is not expected[b][0]:
+                continue
+            if flipped[i] == flipped[j]:
+                continue
+            turn = (wall[b] - wall[a]) / (flipped[j] - flipped[i])
+            if abs(cmath.phase(turn)) > max_turn:
+                continue
+            mapped = [wall[a] + turn * (z - flipped[i]) for z in flipped]
+            near = sorted(
+                (abs(wall[e] - mapped[d]), e, d)
+                for e in range(len(expected))
+                for d in range(len(leds))
+                if leds[d].role is expected[e][0]
+            )
+            used_e: set[int] = set()
+            used_d: set[int] = set()
+            guess = []
+            for distance, e, d in near:
+                if distance > SEED_TOLERANCE_CM:
+                    break
+                if e not in used_e and d not in used_d:
+                    used_e.add(e)
+                    used_d.add(d)
+                    guess.append((e, d, distance))
+            if len(guess) >= MIN_MATCHED:
+                yield guess
+
+
+def _refine(
+    guess: Sequence[tuple[int, int, float]],
+    expected: Sequence[tuple[Role, Point]],
+    leds: Sequence[Led],
+) -> list[tuple[int, int, float]] | None:
+    """Fit a camera to a rough matching and re-match tightly under it, until it stops growing.
+
+    The first fit comes from a rough guess, so it can leave real LEDs just outside the tight
+    tolerance. Refitting on the LEDs it did match pulls those in.
+    """
+    pairs: list[tuple[int, int, float]] = list(guess)
+    matched = 0
+    for _ in range(_REFINE_ROUNDS):
+        try:
+            camera = fit_homography(
+                [leds[d].position for _, d, _ in pairs], [expected[e][1] for e, _, _ in pairs]
+            )
+        except InvalidProblem:
+            return None
+        if not _is_plausible(camera):
+            return None
+        pairs = _greedy_match(camera, expected, leds)
+        if len(pairs) < MIN_MATCHED:
+            return None
+        if len(pairs) <= matched:
+            break
+        matched = len(pairs)
+    return pairs
 
 
 def register_from_leds(leds: Sequence[Led], problem: Problem) -> Registration:
-    """Find the camera mapping that puts the detected LEDs on this problem's holds."""
+    """Find the camera mapping that puts the detected LEDs on this problem's holds.
+
+    The detections may include many things that are not this board's LEDs. A fit is accepted
+    only if it explains nearly all of the problem's LEDs to within a couple of centimetres.
+    """
     expected = _expected_leds(problem)
     if len(leds) < MIN_MATCHED or len(expected) < MIN_MATCHED:
         raise RegistrationFailed(
@@ -141,17 +252,14 @@ def register_from_leds(leds: Sequence[Led], problem: Problem) -> Registration:
             f"At least {MIN_MATCHED} of each are needed to locate the board."
         )
     best: tuple[int, float, list[tuple[int, int, float]]] | None = None
-    for chosen, picks in _hypotheses(expected, leds):
-        try:
-            guess = fit_homography(
-                [leds[j].position for j in picks], [expected[i][1] for i in chosen]
-            )
-        except InvalidProblem:
+    tried: set[frozenset[tuple[int, int]]] = set()
+    for guess in _seed_guesses(expected, leds):
+        key = frozenset((e, d) for e, d, _ in guess)
+        if key in tried:
             continue
-        if not _is_plausible(guess):
-            continue
-        pairs = _greedy_match(guess, expected, leds)
-        if len(pairs) < MIN_MATCHED:
+        tried.add(key)
+        pairs = _refine(guess, expected, leds)
+        if pairs is None:
             continue
         mean = sum(distance for _, _, distance in pairs) / len(pairs)
         if best is None or (len(pairs), -mean) > (best[0], -best[1]):
@@ -173,12 +281,19 @@ def _refit(
     homography = fit_homography(pixels, wall)
     errors = [homography.apply(p).distance_to(w) for p, w in zip(pixels, wall, strict=True)]
     error = sum(errors) / len(errors)
-    if error > MAX_ERROR_CM or not _is_plausible(homography):
+    limit = MAX_ERROR_CM if len(pairs) == len(expected) else MAX_PARTIAL_ERROR_CM
+    if error > limit or not _is_plausible(homography):
         raise RegistrationFailed(
             f"The best fit leaves the LEDs {error:.1f} cm from where they should be, "
             "or needs a camera view that is not physically plausible."
         )
-    return Registration(homography, error, len(pairs), len(expected))
+    explained = _explained_share(homography, expected, leds)
+    if explained < MIN_EXPLAINED_SHARE:
+        raise RegistrationFailed(
+            f"Only {explained:.0%} of the lights seen on the board belong to this problem. "
+            "The video probably shows a different problem."
+        )
+    return Registration(homography, error, len(pairs), len(expected), explained)
 
 
 def _nearest_led_site(point: Point) -> tuple[str, Point, float]:

@@ -47,6 +47,7 @@ def run_job(job: BatchJob) -> dict[str, Any]:
             model_dir=job.models,
             stride=job.stride,
             track_cache=job.out / "tracks" / f"{video_id}.json",
+            registration_cache=job.out / "registrations" / f"{video_id}.json",
         )
         result = {**job.row, **extraction.to_dict()}
     except FlashbetaError as error:

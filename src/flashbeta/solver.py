@@ -1,8 +1,8 @@
 """Find the cheapest hand sequence up a problem for one climber.
 
-The search is exact: uniform-cost search over (left hold, right hold, holds used so far),
-so the returned beta is optimal under the cost model. A beta that looks wrong is therefore
-a fault in the cost model or the body model, never in the search.
+The search is exact: uniform-cost search over (left hold, right hold, holds used so far,
+hand that moved last), so the returned beta is optimal under the cost model. A beta that
+looks wrong is therefore a fault in the cost model or the body model, never in the search.
 
 Hands are searched move by move. Feet are chosen per hand position (see posture.py).
 Body position between holds and momentum are not modelled.
@@ -21,8 +21,9 @@ from flashbeta.costs import CostModel, CostWeights
 from flashbeta.errors import NoBetaFound
 from flashbeta.problem import Problem, Role
 
-State = tuple[int, int, int]  # left hold index, right hold index, bitmask of holds used
-_GOAL: State = (-1, -1, -1)
+# Left hold index, right hold index, bitmask of holds used, hand that moved last.
+State = tuple[int, int, int, Hand | None]
+_GOAL: State = (-1, -1, -1, None)
 
 
 def _start_state(problem: Problem) -> State:
@@ -30,7 +31,7 @@ def _start_state(problem: Problem) -> State:
     index = {hold.id: i for i, hold in enumerate(problem.holds)}
     starts = sorted(problem.starts, key=lambda hold: (hold.position.x, hold.position.y))
     left, right = index[starts[0].id], index[starts[-1].id]
-    return left, right, (1 << left) | (1 << right)
+    return left, right, (1 << left) | (1 << right), None
 
 
 def _is_finished(state: State, finishes: frozenset[int]) -> bool:
@@ -40,7 +41,7 @@ def _is_finished(state: State, finishes: frozenset[int]) -> bool:
 
 def _neighbours(state: State, model: CostModel) -> Iterator[tuple[float, State, Move]]:
     """Every single-hand move available from `state`, with its cost."""
-    left, right, used = state
+    left, right, used, previous = state
     for hand in (Hand.LEFT, Hand.RIGHT):
         origin, other = (left, right) if hand is Hand.LEFT else (right, left)
         for j, target in enumerate(model.problem.holds):
@@ -49,11 +50,11 @@ def _neighbours(state: State, model: CostModel) -> Iterator[tuple[float, State, 
             # A used hold can be revisited only to match the other hand on it.
             if used >> j & 1 and j != other:
                 continue
-            step = model.step(hand, origin, j, other)
+            step = model.step(hand, origin, j, other, previous)
             if step is None:
                 continue
             new_left, new_right = (j, right) if hand is Hand.LEFT else (left, j)
-            yield step, (new_left, new_right, used | (1 << j)), Move(hand, target.id)
+            yield step, (new_left, new_right, used | (1 << j), hand), Move(hand, target.id)
 
 
 def _skipped(problem: Problem, used: int) -> tuple[str, ...]:
