@@ -29,6 +29,7 @@ def test_solve_prints_numbered_moves(tmp_path, capsys):
     assert "cli-test" in out
     assert "start  L D5  R H5" in out
     assert " 1  " in out
+    assert "feet: kickboard" in out
     assert "F13" in out
 
 

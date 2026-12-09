@@ -69,7 +69,7 @@ def test_custom_board_hold_without_coordinates_is_rejected():
             ],
             "twice",
         ),
-        ([{"id": "F5", "role": "foot"}, {"id": "F13", "role": "finish"}], "role"),
+        ([{"id": "F5", "role": "toe"}, {"id": "F13", "role": "finish"}], "role"),
         (
             [{"id": "F5", "role": "start", "difficulty": 1.5}, {"id": "F13", "role": "finish"}],
             "difficulty",
@@ -94,3 +94,12 @@ def test_load_problem_explains_broken_json(tmp_path):
     path.write_text("{not json")
     with pytest.raises(InvalidProblem, match="not valid JSON"):
         load_problem(path)
+
+
+def test_moonboard_problems_have_a_kickboard_and_custom_walls_do_not():
+    holds = [{"id": "F5", "role": "start"}, {"id": "F13", "role": "finish"}]
+    assert problem_from_dict(moonboard(holds)).kickboard_y_cm == -20.0
+    assert problem_from_dict(moonboard(holds, kickboard_y_cm=None)).kickboard_y_cm is None
+    custom = {"holds": [{**hold, "x_cm": 0, "y_cm": i * 100} for i, hold in enumerate(holds)]}
+    assert problem_from_dict(custom).kickboard_y_cm is None
+    assert problem_from_dict({**custom, "kickboard_y_cm": 15}).kickboard_y_cm == 15.0

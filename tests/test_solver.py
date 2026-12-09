@@ -4,9 +4,10 @@ import pytest
 
 from flashbeta.beta import Hand
 from flashbeta.climber import Climber
+from flashbeta.costs import CostModel, CostWeights, move_cost
 from flashbeta.errors import NoBetaFound
 from flashbeta.problem import Role, problem_from_dict
-from flashbeta.solver import CostWeights, move_cost, solve
+from flashbeta.solver import solve
 
 L, R = Hand.LEFT, Hand.RIGHT
 AVERAGE = Climber(height_cm=175, span_cm=175)
@@ -114,38 +115,33 @@ def test_solve_is_deterministic():
 
 def brute_force_cost(problem, climber, weights):
     """Cheapest total cost over every ordering of hand moves, by exhaustive enumeration."""
-    holds = {hold.id: hold for hold in problem.holds}
+    model = CostModel(problem, climber, weights)
+    index = {hold.id: i for i, hold in enumerate(problem.holds)}
     starts = sorted(problem.starts, key=lambda h: (h.position.x, h.position.y))
-    finishes = {hold.id for hold in problem.finishes}
-    optional = [h.id for h in problem.holds if h.role is Role.HAND]
+    finishes = {index[hold.id] for hold in problem.finishes}
+    hands_only = [i for i, h in enumerate(problem.holds) if h.role is not Role.FOOT]
+    optional = [i for i, h in enumerate(problem.holds) if h.role is Role.HAND]
     best = float("inf")
 
     def walk(left, right, used, cost):
         nonlocal best
         done = {left, right} == finishes if len(finishes) == 2 else bool({left, right} & finishes)
         if done:
-            skipped = sum(1 for hold_id in optional if hold_id not in used)
+            skipped = sum(1 for i in optional if i not in used)
             best = min(best, cost + weights.skip * skipped)
             return
-        for hand, target in itertools.product((L, R), holds):
+        for hand, target in itertools.product((L, R), hands_only):
             origin, other = (left, right) if hand is L else (right, left)
             if target == origin or (target in used and target != other):
                 continue
-            step = move_cost(
-                hand,
-                holds[origin],
-                holds[target],
-                holds[other],
-                climber,
-                problem.angle_deg,
-                weights,
-            )
+            step = model.step(hand, origin, target, other)
             if step is None:
                 continue
             new_left, new_right = (target, right) if hand is L else (left, target)
             walk(new_left, new_right, used | {target}, cost + step)
 
-    walk(starts[0].id, starts[-1].id, {hold.id for hold in starts}, 0.0)
+    first, last = index[starts[0].id], index[starts[-1].id]
+    walk(first, last, {first, last}, 0.0)
     return best
 
 
@@ -155,6 +151,7 @@ def brute_force_cost(problem, climber, weights):
         ("D5:start", "G5:start", "F8", "C10", "G12", "F15:finish"),
         ("F5:start", "A7", "F9", "F13:finish"),
         ("E4:start", "H7", "D9", "G11", "D13:finish", "H13:finish"),
+        ("F5:start", "C3:foot", "F9", "I7:foot", "F13:finish"),
     ],
 )
 def test_solver_cost_matches_exhaustive_search(specs):
@@ -169,3 +166,37 @@ def test_steeper_walls_cost_more_for_the_same_moves():
     vertical = solve(moonboard(*specs, angle=0), AVERAGE)
     steep = solve(moonboard(*specs, angle=40), AVERAGE)
     assert steep.cost > vertical.cost
+
+
+def custom(*holds):
+    return problem_from_dict(
+        {
+            "name": "custom",
+            "holds": [
+                {"id": name, "role": role, "x_cm": x, "y_cm": y} for name, role, x, y in holds
+            ],
+        }
+    )
+
+
+def test_foot_only_holds_are_never_taken_by_a_hand_or_reported_as_skipped():
+    beta = solve(moonboard("F5:start", "F7:foot", "F9", "F13:finish"), AVERAGE)
+    assert "F7" not in [move.hold for move in beta.moves]
+    assert beta.skipped == ()
+
+
+def test_each_move_reports_the_foothold_that_supports_it():
+    beta = solve(moonboard("F5:start", "F9", "F13:finish"), AVERAGE)
+    assert len(beta.feet) == len(beta.moves)
+    assert beta.feet[0] == "kickboard"
+    assert beta.feet[-1] == "F5"
+
+
+def test_a_short_climber_cuts_loose_where_a_tall_one_keeps_a_foot_on():
+    # One long pull off a single low foothold: 230 cm from the foothold to the finish.
+    problem = custom(("s", "start", 0, 150), ("toe", "foot", 0, 60), ("f", "finish", 0, 290))
+    tall = solve(problem, Climber(height_cm=190, span_cm=175))
+    short = solve(problem, Climber(height_cm=170, span_cm=175))
+    assert tall.feet == ("toe",)
+    assert short.feet == (None,)
+    assert short.cost > tall.cost

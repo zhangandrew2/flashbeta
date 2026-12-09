@@ -4,7 +4,8 @@ The search is exact: uniform-cost search over (left hold, right hold, holds used
 so the returned beta is optimal under the cost model. A beta that looks wrong is therefore
 a fault in the cost model or the body model, never in the search.
 
-This first version moves hands only. Feet, body position and momentum are not modelled.
+Hands are searched move by move. Feet are chosen per hand position (see posture.py).
+Body position between holds and momentum are not modelled.
 """
 
 from __future__ import annotations
@@ -13,65 +14,15 @@ import heapq
 import itertools
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
 
 from flashbeta.beta import Beta, Hand, Move
 from flashbeta.climber import Climber
+from flashbeta.costs import CostModel, CostWeights
 from flashbeta.errors import NoBetaFound
-from flashbeta.problem import Hold, Problem, Role
+from flashbeta.problem import Problem, Role
 
 State = tuple[int, int, int]  # left hold index, right hold index, bitmask of holds used
 _GOAL: State = (-1, -1, -1)
-
-
-@dataclass(frozen=True)
-class CostWeights:
-    """Relative weight of each term in a move's cost. Uncalibrated starting values."""
-
-    reach: float = 1.0  # how stretched the hands end up, squared
-    travel: float = (
-        0.5  # how far the moving hand goes, squared: one long move costs more than two short ones
-    )
-    cross: float = 2.0  # how far the moving hand ends up past the other hand
-    down: float = 1.0  # how far the moving hand goes down the wall
-    hold: float = 1.0  # how poor the target hold is
-    match: float = 0.3  # flat cost of bringing both hands onto one hold
-    skip: float = 3.0  # leaving a marked hand hold unused
-
-
-def steepness(angle_deg: float) -> float:
-    """Multiplier on the strength-limited terms: 1 on a vertical wall or slab, up to 2 on a roof."""
-    return 1.0 + math.sin(math.radians(min(max(angle_deg, 0.0), 90.0)))
-
-
-def move_cost(  # noqa: PLR0913
-    hand: Hand,
-    origin: Hold,
-    target: Hold,
-    other: Hold,
-    climber: Climber,
-    angle_deg: float,
-    weights: CostWeights,
-) -> float | None:
-    """Cost of moving `hand` from `origin` to `target` while the other hand stays on `other`.
-
-    Returns None when the two hands would end up further apart than the climber can span.
-    """
-    limit = climber.max_hand_distance_cm
-    stretch = target.position.distance_to(other.position)
-    if stretch > limit:
-        return None
-    travel = origin.position.distance_to(target.position)
-    side = 1.0 if hand is Hand.LEFT else -1.0
-    crossed = max(0.0, side * (target.position.x - other.position.x))
-    down = max(0.0, origin.position.y - target.position.y)
-    strength = weights.reach * (stretch / limit) ** 2 + weights.hold * target.difficulty
-    movement = (
-        weights.travel * (travel / limit) ** 2
-        + (weights.cross * crossed + weights.down * down) / limit
-    )
-    match = weights.match if target.id == other.id else 0.0
-    return steepness(angle_deg) * strength + movement + match
 
 
 def _start_state(problem: Problem) -> State:
@@ -87,23 +38,18 @@ def _is_finished(state: State, finishes: frozenset[int]) -> bool:
     return hands == finishes if len(finishes) == 2 else bool(hands & finishes)
 
 
-def _neighbours(
-    state: State, problem: Problem, climber: Climber, weights: CostWeights
-) -> Iterator[tuple[float, State, Move]]:
+def _neighbours(state: State, model: CostModel) -> Iterator[tuple[float, State, Move]]:
     """Every single-hand move available from `state`, with its cost."""
     left, right, used = state
-    holds = problem.holds
     for hand in (Hand.LEFT, Hand.RIGHT):
         origin, other = (left, right) if hand is Hand.LEFT else (right, left)
-        for j, target in enumerate(holds):
-            if j == origin:
+        for j, target in enumerate(model.problem.holds):
+            if j == origin or target.role is Role.FOOT:
                 continue
             # A used hold can be revisited only to match the other hand on it.
             if used >> j & 1 and j != other:
                 continue
-            step = move_cost(
-                hand, holds[origin], target, holds[other], climber, problem.angle_deg, weights
-            )
+            step = model.step(hand, origin, j, other)
             if step is None:
                 continue
             new_left, new_right = (j, right) if hand is Hand.LEFT else (left, j)
@@ -119,21 +65,26 @@ def _skipped(problem: Problem, used: int) -> tuple[str, ...]:
 
 
 def _build_beta(
-    problem: Problem, start: State, parents: dict[State, tuple[State, Move | None]], cost: float
+    model: CostModel, start: State, parents: dict[State, tuple[State, Move | None]], cost: float
 ) -> Beta:
+    problem = model.problem
     moves: list[Move] = []
+    feet: list[str | None] = []
     state, _ = parents[_GOAL]
     final = state
     while state != start:
-        state, move = parents[state]
+        previous, move = parents[state]
         if move is not None:
             moves.append(move)
+            feet.append(model.support(state[0], state[1]).foothold)
+        state = previous
     return Beta(
         left_start=problem.holds[start[0]].id,
         right_start=problem.holds[start[1]].id,
         moves=tuple(reversed(moves)),
         cost=cost,
         skipped=_skipped(problem, final[2]),
+        feet=tuple(reversed(feet)),
     )
 
 
@@ -144,7 +95,8 @@ def solve(
     max_expansions: int = 2_000_000,
 ) -> Beta:
     """Return the cheapest hand sequence, or raise NoBetaFound if the climber cannot span it."""
-    weights = weights or CostWeights()
+    model = CostModel(problem, climber, weights)
+    weights = model.weights
     start = _start_state(problem)
     finishes = frozenset(i for i, hold in enumerate(problem.holds) if hold.role is Role.FINISH)
     best: dict[State, float] = {start: 0.0}
@@ -164,7 +116,7 @@ def solve(
         if cost > best[state]:
             continue
         if state == _GOAL:
-            return _build_beta(problem, start, parents, cost)
+            return _build_beta(model, start, parents, cost)
         expansions += 1
         if expansions > max_expansions:
             raise NoBetaFound(
@@ -175,7 +127,7 @@ def solve(
             unused = len(_skipped(problem, state[2]))
             offer(cost + weights.skip * unused, _GOAL, state, None)
             continue
-        for step, neighbour, move in _neighbours(state, problem, climber, weights):
+        for step, neighbour, move in _neighbours(state, model):
             offer(cost + step, neighbour, state, move)
 
     raise NoBetaFound(
