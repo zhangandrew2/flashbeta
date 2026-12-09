@@ -129,7 +129,7 @@ your own download and are not copied into this repository.
 ## Results so far
 
 Ground truth: 201 ascents of MoonBoard 2016 benchmark problems (200 distinct problems, 6B+ to
-7C) read from publicly posted fixed-camera clips, nearly all by one climber who gives his height
+7C) read from publicly posted fixed-camera clips, nearly all by one climber who gives their height
 and span as 166 cm. Of 279 clips processed, 201 read as full ascents. I checked six of them at
 random against the footage, frame by frame: all 45 contacts matched.
 
@@ -149,7 +149,7 @@ random against the footage, frame by frame: all 45 contacts matched.
 
 Read these with care:
 
-- The weights were fitted to one climber, so part of the gain is learning how he climbs.
+- The weights were fitted to one climber, so part of the gain is learning how they climb.
   BetaMove was tuned by its authors to a different expert.
 - BetaMove reported 19 of 20 exact matches against one expert's predicted sequences. Against
   what this climber actually did, it matches exactly on 48%.
@@ -159,8 +159,8 @@ Read these with care:
 
 ### A second climber
 
-The fitted weights were then tested on a climber they never saw: 35 ascents by JLimClimb
-(height not given, run at 170 cm), read the same way.
+The fitted weights were then tested on a climber the fit never saw: 35 ascents filmed in another
+gym (height not given, run at 170 cm), read the same way.
 
 | Method, scored on climber B | Cases | Hands and holds | Holds only | Exact |
 |---|---|---|---|---|
@@ -179,7 +179,7 @@ The fitted weights were then tested on a climber they never saw: 35 ascents by J
 - **Caveat.** 31 of climber B's 35 problems are also in climber A's data. With ten global
   weights the model cannot memorise sequences, but this is a new climber on mostly familiar
   problems, not new problems.
-- Only 35 of his 102 clips read: his board is filmed steeply from below under bright light,
+- Only 35 of their 102 clips read: their board is filmed steeply from below under bright light,
   so its LEDs are faint and coloured mats and doors flood the candidates. A wider candidate
   pool recovered none of the failures and cost climber A's clips, so it was not adopted.
 
