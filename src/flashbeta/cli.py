@@ -4,6 +4,8 @@ flashbeta solve PROBLEM.json --height 175 [--span 180] [--truth BETA.json] [--sv
 flashbeta solve --catalogue DIR --name "an easy problem" --height 175
 flashbeta moonboard2016 import --scrape FILE --left-scores CSV --right-scores CSV --out DIR
 flashbeta extract VIDEO --catalogue DIR --name "an easy problem" --out RESULT.json
+flashbeta extract-batch MANIFEST.json --videos DIR --catalogue DIR --out DIR
+flashbeta evaluate EXTRACTIONS_DIR --catalogue DIR --height 166 [--betamove FILE]
 """
 
 from __future__ import annotations
@@ -15,12 +17,16 @@ from pathlib import Path
 
 from flashbeta.beta import Beta, load_moves
 from flashbeta.climber import Climber
-from flashbeta.errors import FlashbetaError, InvalidProblem
+from flashbeta.errors import FlashbetaError, InvalidProblem, NoBetaFound
 from flashbeta.metrics import sequence_similarity
 from flashbeta.moonboard2016 import Catalogue, catalogue_from_scrape, load_hold_scores, load_scrape
-from flashbeta.problem import Problem, load_problem
+from flashbeta.problem import Problem, load_problem, read_json
 from flashbeta.render import render_svg
 from flashbeta.solver import solve
+
+_VIDEO_HINT = (
+    "Reading video needs the optional video packages. Install them with: uv sync --extra video"
+)
 
 
 def _add_problem_source(command: argparse.ArgumentParser) -> None:
@@ -60,6 +66,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--models", type=Path, default=Path("data/models"), help="Where to keep the pose model."
     )
     extract_cmd.add_argument("--stride", type=int, default=1, help="Use every Nth frame.")
+
+    batch_cmd = commands.add_parser("extract-batch", help="Read the beta from many videos.")
+    batch_cmd.add_argument("manifest", type=Path, help="JSON list with video_id and problem_name.")
+    batch_cmd.add_argument("--videos", type=Path, required=True, help="Folder of VIDEO_ID.mp4.")
+    batch_cmd.add_argument("--catalogue", type=Path, required=True)
+    batch_cmd.add_argument("--out", type=Path, required=True, help="Folder for result files.")
+    batch_cmd.add_argument("--models", type=Path, default=Path("data/models"))
+    batch_cmd.add_argument("--stride", type=int, default=1, help="Use every Nth frame.")
+    batch_cmd.add_argument("--workers", type=int, default=1, help="Videos to process at once.")
+
+    eval_cmd = commands.add_parser("evaluate", help="Score the solver against recorded betas.")
+    eval_cmd.add_argument("extractions", type=Path, help="Folder of extraction results.")
+    eval_cmd.add_argument("--catalogue", type=Path, required=True)
+    eval_cmd.add_argument("--height", type=float, required=True, help="Climber height in cm.")
+    eval_cmd.add_argument("--span", type=float, help="Arm span in cm. Defaults to height.")
+    eval_cmd.add_argument("--betamove", type=Path, help="BetaMove prediction file to compare.")
     return parser
 
 
@@ -121,10 +143,7 @@ def _run_extract(args: argparse.Namespace) -> int:
     try:
         from flashbeta.video.extract import extract_from_video, save_extraction  # noqa: PLC0415
     except ImportError:
-        raise FlashbetaError(
-            "Reading video needs the optional video packages. Install them with: "
-            "uv sync --extra video"
-        ) from None
+        raise FlashbetaError(_VIDEO_HINT) from None
     problem = _problem_from_args(args)
     result = extract_from_video(args.video, problem, model_dir=args.models, stride=args.stride)
     print(f"{problem.name}: board located to {result.registration.error_cm:.1f} cm")
@@ -139,7 +158,64 @@ def _run_extract(args: argparse.Namespace) -> int:
     return 0
 
 
-_RUNNERS = {"solve": _run_solve, "moonboard2016": _run_import, "extract": _run_extract}
+def _run_extract_batch(args: argparse.Namespace) -> int:
+    try:
+        from flashbeta.video.batch import BatchJob, run_batch, summarise  # noqa: PLC0415
+    except ImportError:
+        raise FlashbetaError(_VIDEO_HINT) from None
+    rows = read_json(args.manifest)
+    if not isinstance(rows, list):
+        raise InvalidProblem("The manifest must be a JSON list of videos.")
+    jobs = [
+        BatchJob(row, args.videos, args.catalogue, args.out, args.models, args.stride)
+        for row in rows
+        if row.get("problem_name")
+    ]
+    print(summarise(run_batch(jobs, args.workers)))
+    return 0
+
+
+def _run_evaluate(args: argparse.Namespace) -> int:
+    from flashbeta.evaluate import HEADER, evaluate, load_cases  # noqa: PLC0415
+    from flashbeta.moonboard2016 import find, load_betamove_predictions, to_problem  # noqa: PLC0415
+
+    catalogue = Catalogue.load(args.catalogue)
+    by_id = {record["id"]: record for record in catalogue.records}
+
+    def problem_for(data: dict) -> Problem | None:
+        record = by_id.get(str(data.get("catalogue_id"))) or find(
+            catalogue.records, str(data.get("problem_name") or data.get("problem"))
+        )
+        return to_problem(record, catalogue.scores) if record else None
+
+    cases = load_cases(args.extractions, problem_for)
+    if not cases:
+        raise InvalidProblem(f"No complete extractions found in {args.extractions}.")
+    climber = Climber(height_cm=args.height, span_cm=args.span)
+
+    def solver(case):
+        try:
+            return solve(case.problem, climber).moves
+        except NoBetaFound:
+            return None
+
+    print(HEADER)
+    print(evaluate(cases, solver)[0].row("flashbeta solver"))
+    if args.betamove:
+        predictions = load_betamove_predictions(args.betamove)
+        shared = [case for case in cases if case.key in predictions]
+        print(evaluate(shared, solver)[0].row("  on BetaMove's cases"))
+        print(evaluate(shared, lambda case: predictions[case.key])[0].row("BetaMove (published)"))
+    return 0
+
+
+_RUNNERS = {
+    "solve": _run_solve,
+    "moonboard2016": _run_import,
+    "extract": _run_extract,
+    "extract-batch": _run_extract_batch,
+    "evaluate": _run_evaluate,
+}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

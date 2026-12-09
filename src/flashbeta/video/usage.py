@@ -25,6 +25,7 @@ class UsageSettings:
     radius: float = 14.0  # a hand this close to a hold's centre may be holding it
     dwell_s: float = 0.3  # and has to stay that close for this long
     gap_s: float = 0.2  # a dropout shorter than this does not end a contact
+    quick_dwell_s: float = 0.12  # dwell for holds a climber only needs to touch, like the finish
 
 
 @dataclass(frozen=True)
@@ -60,9 +61,16 @@ def nearest_hold(position: Point, holds: Mapping[str, Point], radius: float) -> 
 
 
 def detect_contacts(
-    samples: Sequence[Sample], holds: Mapping[str, Point], settings: UsageSettings | None = None
+    samples: Sequence[Sample],
+    holds: Mapping[str, Point],
+    settings: UsageSettings | None = None,
+    quick: frozenset[str] = frozenset(),
 ) -> list[Contact]:
-    """Every dwell of one hand on a hold, in time order. Repeats on the same hold are merged."""
+    """Every dwell of one hand on a hold, in time order. Repeats on the same hold are merged.
+
+    Holds named in `quick` count after a much shorter dwell: a climber often drops off the
+    moment the finish hold is held.
+    """
     settings = settings or UsageSettings()
     runs: list[Contact] = []
     for time_s, position in samples:
@@ -78,7 +86,8 @@ def detect_contacts(
             runs.append(Contact(hold, time_s, time_s))
     contacts: list[Contact] = []
     for run in runs:
-        if run.duration_s < settings.dwell_s:
+        needed = settings.quick_dwell_s if run.hold in quick else settings.dwell_s
+        if run.duration_s < needed:
             continue
         if contacts and contacts[-1].hold == run.hold:
             contacts[-1] = Contact(run.hold, contacts[-1].start_s, run.end_s)

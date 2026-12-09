@@ -41,7 +41,8 @@ def track_of(left, right):
 
 def test_a_tracked_climb_reads_back_as_its_moves():
     track = track_of(["F5", "E8", "E8", "G13"], ["F5", "F5", "H10", "H10"])
-    beta, contacts, visible = read_track(track, PROBLEM, WALL_TO_PIXELS.inverse())
+    beta, contacts, visible, notes = read_track(track, PROBLEM, WALL_TO_PIXELS.inverse())
+    assert notes == []
     assert (beta.left_start, beta.right_start) == ("F5", "F5")
     assert beta.moves == (Move(L, "E8"), Move(R, "H10"), Move(L, "G13"))
     assert [c.hold for c in contacts[R]] == ["F5", "H10"]
@@ -51,7 +52,7 @@ def test_a_tracked_climb_reads_back_as_its_moves():
 
 def test_a_hand_resting_near_a_foot_only_hold_is_not_a_move():
     track = track_of(["F5", "D7", "E8", "G13"], ["F5", "F5", "F5", "F5"])
-    beta, _, _ = read_track(track, PROBLEM, WALL_TO_PIXELS.inverse())
+    beta, _, _, _ = read_track(track, PROBLEM, WALL_TO_PIXELS.inverse())
     assert "D7" not in [move.hold for move in beta.moves]
 
 
@@ -63,7 +64,7 @@ def test_a_climb_that_stops_short_is_flagged():
 def test_a_hand_that_starts_off_the_start_holds_is_flagged():
     beta = ExtractedBeta("E8", "F5", (Move(R, "G13"),))
     issues = assess(PROBLEM, beta, {L: 0.9, R: 0.9})
-    assert issues == ["L hand first seen on E8, which is not a start hold"]
+    assert issues == ["L hand starts on E8, which is not a start hold"]
 
 
 def test_a_hand_that_was_barely_tracked_is_flagged():
@@ -71,3 +72,13 @@ def test_a_hand_that_was_barely_tracked_is_flagged():
     issues = assess(PROBLEM, beta, {L: 0.9, R: 0.1})
     assert "R hand tracked in under 30% of frames" in issues
     assert "R hand never settled on a hold" in issues
+
+
+def test_a_hand_first_seen_off_the_start_is_assumed_to_have_started_on_it():
+    # The right hand's time on F5 was never tracked: its first clear contact is H10.
+    track = track_of(["F5", "E8", "E8", "G13"], ["H10", "H10", "H10", "H10"])
+    beta, _, visible, notes = read_track(track, PROBLEM, WALL_TO_PIXELS.inverse())
+    assert (beta.left_start, beta.right_start) == ("F5", "F5")
+    assert beta.moves == (Move(R, "H10"), Move(L, "E8"), Move(L, "G13"))
+    assert notes == ["R hand assumed to start on F5"]
+    assert assess(PROBLEM, beta, visible) == []

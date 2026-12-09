@@ -114,17 +114,36 @@ def test_snapping_from_a_camera_that_is_far_off_fails():
         snap_to_board(leds_for(PROBLEM), far.inverse())
 
 
-def test_detect_leds_finds_coloured_dots_and_ignores_the_wall():
+def plywood_with_dots(dots):
     image = np.full((1920, 1080, 3), (150, 190, 215), dtype=np.uint8)  # tan plywood, BGR
-    dots = {
-        "green": (540, 1366, (40, 255, 40)),
-        "blue": (458, 1138, (255, 60, 30)),
-        "red": (629, 224, (30, 30, 255)),
-    }
     yy, xx = np.ogrid[:1920, :1080]
-    for x, y, bgr in dots.values():
-        image[(xx - x) ** 2 + (yy - y) ** 2 <= 7**2] = bgr
-    found = {led.colour: led.position for led in detect_leds(image)}
+    for x, y, radius, bgr in dots:
+        image[(xx - x) ** 2 + (yy - y) ** 2 <= radius**2] = bgr
+    return image
+
+
+def test_detect_leds_finds_coloured_dots_and_ignores_the_wall():
+    dots = {
+        "green": (540, 1366, 7, (40, 255, 40)),
+        "blue": (458, 1138, 7, (255, 60, 30)),
+        "red": (629, 224, 7, (30, 30, 255)),
+    }
+    found = {led.colour: led.position for led in detect_leds(plywood_with_dots(dots.values()))}
     assert set(found) == {"green", "blue", "red"}
-    for colour, (x, y, _) in dots.items():
+    for colour, (x, y, _, _) in dots.items():
         assert found[colour].distance_to(Point(x, y)) < 1.5
+
+
+def test_detect_leds_finds_small_dim_dots_on_a_distant_board():
+    # Only a few pixels across, as on a board filmed from further back.
+    image = plywood_with_dots([(300, 400, 2, (230, 110, 60)), (700, 900, 2, (60, 70, 220))])
+    assert sorted(led.colour for led in detect_leds(image)) == ["blue", "red"]
+
+
+def test_detect_leds_ignores_a_large_coloured_area():
+    # A blue crash pad is vivid but is not a small spot against its surroundings. The image is
+    # softened as a lens would soften it: a perfectly hard synthetic edge leaves stray pixels.
+    import cv2  # noqa: PLC0415
+
+    image = cv2.GaussianBlur(plywood_with_dots([(540, 1700, 200, (255, 60, 30))]), (9, 9), 0)
+    assert detect_leds(image) == []

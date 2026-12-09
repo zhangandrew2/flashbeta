@@ -126,6 +126,36 @@ The problem set and hold ratings come from
 [MoonBoardRNN](https://github.com/jrchang612/MoonBoardRNN) (Apache-2.0). They are read from
 your own download and are not copied into this repository.
 
+## Results so far
+
+Ground truth: 209 ascents of MoonBoard 2016 benchmark problems (205 distinct problems, 6B+ to
+7C) read from publicly posted fixed-camera clips, nearly all by one climber who gives his height
+and span as 166 cm. Of 279 clips processed, 209 read as full ascents. I checked six of them at
+random against the footage, frame by frame: all 45 contacts matched.
+
+| Method | Cases | Hands and holds | Holds only | Exact |
+|---|---|---|---|---|
+| flashbeta solver, uncalibrated | 209 | 0.774 | 0.834 | 43.1% |
+| flashbeta solver, on BetaMove's cases | 166 | 0.779 | 0.842 | 45.2% |
+| BetaMove (published predictions) | 166 | 0.811 | 0.874 | 47.6% |
+
+The score is 1 − edit distance ÷ longer length. Every sequence is cut at the first hold of the
+finish, because a climber then matches it and a predictor does not.
+
+Read these with care:
+
+- The solver's weights have not been fitted yet. BetaMove's were tuned by its authors.
+- BetaMove reported 19 of 20 exact matches against one expert's predicted sequences. Against
+  what this climber actually did, it matches exactly on 48%.
+- The ground truth is itself machine-read, from one climber on one board set.
+- In 70 of the 209 ascents, one hand's start was not seen and is assumed to be the start hold
+  the rules require.
+
+```sh
+uv run flashbeta extract-batch manifest.json --videos videos/ --catalogue data/moonboard2016 --out extractions/
+uv run flashbeta evaluate extractions/ --catalogue data/moonboard2016 --height 166 --betamove PREDICTIONS
+```
+
 ## Roadmap
 
 | Phase | What | State |

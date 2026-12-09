@@ -2,7 +2,7 @@ import pickle
 
 import pytest
 
-from flashbeta.beta import Hand
+from flashbeta.beta import Hand, Move
 from flashbeta.climber import Climber
 from flashbeta.costs import CostWeights, move_cost
 from flashbeta.errors import InvalidProblem
@@ -10,6 +10,7 @@ from flashbeta.moonboard2016 import (
     Catalogue,
     catalogue_from_scrape,
     find,
+    load_betamove_predictions,
     load_hold_scores,
     load_scrape,
     slug,
@@ -114,3 +115,14 @@ def test_catalogue_explains_a_missing_folder_and_a_missing_problem(tmp_path):
     Catalogue(catalogue_from_scrape(RAW), {}).save(tmp_path / "cat")
     with pytest.raises(InvalidProblem, match="spelling"):
         Catalogue.load(tmp_path / "cat").problem("not a problem")
+
+
+def test_betamove_tokens_become_moves_after_each_hands_start(tmp_path):
+    path = tmp_path / "predictions"
+    path.write_bytes(pickle.dumps({"101": ["F5-LH", "F5-RH", "E8-LH", "H10-RH", "G18-LH"]}))
+    predictions = load_betamove_predictions(path)
+    assert predictions["101"] == (
+        Move(Hand.LEFT, "E8"),
+        Move(Hand.RIGHT, "H10"),
+        Move(Hand.LEFT, "G18"),
+    )
