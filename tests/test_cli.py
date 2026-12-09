@@ -67,3 +67,11 @@ def test_broken_json_gets_a_plain_message(tmp_path, capsys):
     code = main(["solve", write(tmp_path, "p.json", "{oops"), "--height", "175"])
     assert code == 2
     assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_svg_option_writes_a_diagram(tmp_path, capsys):
+    out = tmp_path / "beta.svg"
+    code = main(["solve", write(tmp_path, "p.json", PROBLEM), "--height", "175", "--svg", str(out)])
+    assert code == 0
+    assert out.read_text().startswith("<svg")
+    assert "diagram:" in capsys.readouterr().out

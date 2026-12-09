@@ -12,6 +12,7 @@ from flashbeta.climber import Climber
 from flashbeta.errors import FlashbetaError
 from flashbeta.metrics import sequence_similarity
 from flashbeta.problem import Problem, load_problem
+from flashbeta.render import render_svg
 from flashbeta.solver import solve
 
 
@@ -27,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     solve_cmd.add_argument(
         "--truth", type=Path, help="A recorded beta (JSON) to score the result against."
     )
+    solve_cmd.add_argument("--svg", type=Path, help="Write a diagram of the beta to this file.")
     return parser
 
 
@@ -51,6 +53,9 @@ def _run_solve(args: argparse.Namespace) -> int:
     climber = Climber(height_cm=args.height, span_cm=args.span)
     beta = solve(problem, climber)
     print(format_beta(problem, climber, beta))
+    if args.svg:
+        args.svg.write_text(render_svg(problem, beta))
+        print(f"diagram: {args.svg}")
     if args.truth:
         truth = load_moves(args.truth)
         print(
