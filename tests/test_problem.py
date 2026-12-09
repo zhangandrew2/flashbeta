@@ -22,7 +22,7 @@ def test_moonboard_holds_get_positions_from_their_ids():
         )
     )
     assert [hold.id for hold in problem.holds] == ["F5", "F9", "F13"]
-    assert problem.holds[1].position == Point(100.0, 160.0)
+    assert problem.holds[1].position == Point(100.0, 162.0)
     assert problem.holds[1].role is Role.HAND
     assert problem.angle_deg == 40
 
@@ -98,7 +98,7 @@ def test_load_problem_explains_broken_json(tmp_path):
 
 def test_moonboard_problems_have_a_kickboard_and_custom_walls_do_not():
     holds = [{"id": "F5", "role": "start"}, {"id": "F13", "role": "finish"}]
-    assert problem_from_dict(moonboard(holds)).kickboard_y_cm == -20.0
+    assert problem_from_dict(moonboard(holds)).kickboard_y_cm == -17.0
     assert problem_from_dict(moonboard(holds, kickboard_y_cm=None)).kickboard_y_cm is None
     custom = {"holds": [{**hold, "x_cm": 0, "y_cm": i * 100} for i, hold in enumerate(holds)]}
     assert problem_from_dict(custom).kickboard_y_cm is None

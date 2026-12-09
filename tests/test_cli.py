@@ -1,4 +1,5 @@
 import json
+import pickle
 
 from flashbeta.cli import main
 
@@ -75,3 +76,33 @@ def test_svg_option_writes_a_diagram(tmp_path, capsys):
     assert code == 0
     assert out.read_text().startswith("<svg")
     assert "diagram:" in capsys.readouterr().out
+
+
+def test_import_then_solve_by_name(tmp_path, capsys):
+    raw = {
+        "1": {
+            "url": "https://moonboard.com/Problems/View/1/cli-catalogue-problem",
+            "start": [[3, 4], [7, 4]],
+            "mid": [[2, 8], [8, 8]],
+            "end": [[5, 12]],
+            "grade": "6B+",
+            "is_benchmark": True,
+            "repeats": 10,
+        }
+    }
+    scrape = tmp_path / "scrape"
+    scrape.write_bytes(pickle.dumps(raw))
+    catalogue = str(tmp_path / "cat")
+    assert main(["moonboard2016", "import", "--scrape", str(scrape), "--out", catalogue]) == 0
+    assert "1 problems (1 benchmarks)" in capsys.readouterr().out
+    code = main(
+        ["solve", "--catalogue", catalogue, "--name", "CLI Catalogue Problem", "--height", "175"]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "start  L D5  R H5" in out
+
+
+def test_solve_without_a_problem_source_explains_what_is_needed(capsys):
+    assert main(["solve", "--height", "175"]) == 2
+    assert "--catalogue and --name" in capsys.readouterr().err

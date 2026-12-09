@@ -53,7 +53,8 @@ def move_cost(  # noqa: PLR0913
     side = 1.0 if hand is Hand.LEFT else -1.0
     crossed = max(0.0, side * (target.position.x - other.position.x))
     down = max(0.0, origin.position.y - target.position.y)
-    strength = weights.reach * (stretch / limit) ** 2 + weights.hold * target.difficulty
+    poor = target.difficulty_for(hand is Hand.LEFT)
+    strength = weights.reach * (stretch / limit) ** 2 + weights.hold * poor
     movement = (
         weights.travel * (travel / limit) ** 2
         + (weights.cross * crossed + weights.down * down) / limit
