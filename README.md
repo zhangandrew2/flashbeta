@@ -124,7 +124,7 @@ Next in phase 1: Kilter Board layouts and a first evaluation set of recorded bet
 ## Development
 
 ```sh
-uv sync
+uv sync --all-extras
 uv run pre-commit install
 uv run pytest
 uv run ruff check && uv run ruff format --check
