@@ -130,8 +130,9 @@ your own download and are not copied into this repository.
 ## Results so far
 
 Ground truth: 201 ascents of MoonBoard 2016 benchmark problems (200 distinct problems, 6B+ to
-7C) read from publicly posted fixed-camera clips, nearly all by one climber who gives their height
-and span as 166 cm. Of 279 clips processed, 201 read as full ascents. I checked six of them at
+7C) read from public fixed-camera clips: 199 by shortuglybeta (climber A), who gives their height
+and span as 166 cm, and 2 by andyliu84 (see [Credits](#credits)). Of 279 clips processed, 201
+read as full ascents. I checked six of them at
 random against the footage, frame by frame: all 45 contacts matched.
 
 | Method | Cases | Hands and holds | Holds only | Exact |
@@ -165,8 +166,8 @@ Read these with care:
 
 ### A second climber
 
-The fitted weights were then tested on a climber the fit never saw: 35 ascents filmed in another
-gym (height not given, run at 170 cm), read the same way.
+The fitted weights were then tested on a climber the fit never saw: 35 ascents by JLimClimb
+(climber B), filmed in another gym (height not given, run at 170 cm), read the same way.
 
 | Method, scored on climber B | Cases | Hands and holds | Holds only | Exact |
 |---|---|---|---|---|
@@ -266,6 +267,21 @@ climb data automatically.
   Climbing](https://openaccess.thecvf.com/content/CVPR2025W/CVSPORTS/papers/Maschek_The_Way_Up_A_Dataset_for_Hold_Usage_Detection_in_CVPRW_2025_paper.pdf).
 - Petashvili and Rodda, [Board-to-Board: Evaluating Moonboard Grade Prediction
   Generalization](https://arxiv.org/abs/2311.12419).
+
+## Credits
+
+The ascents come from public YouTube videos. Thank you to the climbers who posted them:
+
+| Channel | Used as | Clips | Read as ascents |
+|---|---|---|---|
+| [shortuglybeta](https://www.youtube.com/@shortuglybeta) | Climber A: one-problem shorts from a fixed camera | 268 | 199 |
+| [JLimClimb](https://www.youtube.com/@JLimClimb) | Climber B: the second-climber test | 102 | 35 |
+| [andyliu84](https://www.youtube.com/@andyliu84) | Benchmark beta videos | 11 | 2 |
+
+The videos were analysed on one machine. No video, frame or pose track is in this repository.
+
+Problems and per-hold ratings come from the MoonBoard 2016 set published with
+[MoonBoardRNN](https://github.com/jrchang612/MoonBoardRNN) (Apache-2.0).
 
 ## Development
 
