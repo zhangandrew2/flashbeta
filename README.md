@@ -19,6 +19,9 @@ removes the most risk first.
   the kickboard. When none is in range the feet cut loose, at a cost. This is where height
   matters.
 
+**Started: gym walls.** `flashbeta holds` finds every hold in a photo of a gym wall and picks
+out one problem by colour (see [From a gym photo](#from-a-gym-photo)).
+
 **Not modelled yet:** body position between holds, momentum, and hold direction. The cost
 weights are fitted to recorded ascents (see Results). The body proportions are still guesses.
 
@@ -230,12 +233,42 @@ benchmark problems at three moments:
   lost 14 of the 120 empty-board frames. It was not adopted.
 - These are frames from phone video, not still photos.
 
+## From a gym photo
+
+Phase 2 starts here: find every hold on a gym wall and pick out one problem by its colour.
+
+```sh
+uv sync --extra gym
+uv run flashbeta holds wall.jpg --colour yellow --out yellow.jpg --json holds.json
+```
+
+```
+Found 121 holds and 10 volumes.
+Hold colours: black 28, blue 20, yellow 20, red 13, pink 13, grey 12, white 10, green 5.
+Picked 20 yellow holds, numbered from the lowest.
+```
+
+- **Finding holds.** The detector is a YOLO26l model that andples fine-tuned on Blackcreed's
+  Climbing Holds and Volumes set (see [Credits](#credits)). Its authors report precision 0.924
+  and recall 0.917 on that set's test split. flashbeta runs an ONNX export of it on ONNX
+  Runtime, without PyTorch: about a second per photo on a laptop CPU. It downloads once, 100 MB,
+  from this repository's `hold-detector-v1` release and is checked against its SHA-256. On five
+  example walls the export returns the same 865 boxes as the original running the same file.
+- **Naming colours.** A hold's colour is the median of the pixels in its box that stand out from
+  the wall around it. It is named from its lightness, chroma and hue. `--at X,Y` picks the
+  problem of the hold at that pixel instead of naming a colour.
+- **Not measured yet.** The colour names were tuned by eye on one gym photo. Red against pink and
+  black against dark grey are the weak spots. Labelled photos of set problems will measure them.
+- **Next:** a labelling tool for those photos (which holds make each problem, and their types),
+  then hold types, start and finish holds, and the wall's scale, so the solver can run on a gym
+  problem.
+
 ## Roadmap
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Sequence solver on the MoonBoard, scored against real climbs | Working: fitted to 201 ascents, tested on a second climber |
-| 2 | Hold detection on gym photos, with a labelled dataset | Not started: needs labelled photos of set gym problems |
+| 2 | Hold detection on gym photos, with a labelled dataset | Started: holds found and grouped by colour; hold types need labelled photos of set gym problems |
 | 3 | Comparison with vision-language models on the same problems | Not started: needs a model API key |
 
 Next for phase 1: your own filmed climbs as the headline evaluation. The solver's most common
@@ -282,6 +315,13 @@ The videos were analysed on one machine. No video, frame or pose track is in thi
 
 Problems and per-hold ratings come from the MoonBoard 2016 set published with
 [MoonBoardRNN](https://github.com/jrchang612/MoonBoardRNN) (Apache-2.0).
+
+The hold detector is from andples'
+[climbing-hold-segmentation](https://github.com/andples/climbing-hold-segmentation) (MIT),
+trained on Blackcreed's
+[Climbing Holds and Volumes](https://universe.roboflow.com/blackcreed-xpgxh/climbing-holds-and-volumes)
+dataset (CC BY 4.0) with [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)
+(AGPL-3.0). The release's `NOTICE.txt` carries the licence notice.
 
 ## Development
 
