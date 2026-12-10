@@ -189,3 +189,22 @@ class Catalogue:
                 f"No MoonBoard 2016 problem called '{name}' in the catalogue. Check the spelling."
             )
         return to_problem(record, self.scores)
+
+
+def recorded_cases(extractions: str | Path, catalogue_folder: str | Path) -> list:
+    """Complete extractions in a folder, each paired with its catalogue problem."""
+    from flashbeta.evaluate import load_cases  # noqa: PLC0415
+
+    catalogue = Catalogue.load(catalogue_folder)
+    by_id = {record["id"]: record for record in catalogue.records}
+
+    def problem_for(data: dict) -> Problem | None:
+        record = by_id.get(str(data.get("catalogue_id"))) or find(
+            catalogue.records, str(data.get("problem_name") or data.get("problem"))
+        )
+        return to_problem(record, catalogue.scores) if record else None
+
+    cases = load_cases(Path(extractions), problem_for)
+    if not cases:
+        raise InvalidProblem(f"No complete extractions found in {extractions}.")
+    return cases

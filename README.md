@@ -277,13 +277,46 @@ problems. [docs/pilot-photos.md](docs/pilot-photos.md) says what to shoot and ho
 Next: label the pilot photos, then measure colour picking against them. After that come hold
 types, start and finish holds, and the wall's scale, so the solver can run on a gym problem.
 
+## Comparing with vision-language models
+
+Phase 3 asks Claude and GPT for the beta straight from a photo of the lit board and scores
+their answers exactly like the solver's. The harness is ready but has not been run: it needs
+API keys.
+
+```sh
+uv sync --extra models
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY for --provider gpt
+uv run flashbeta vision-baseline data/extractions --catalogue data/moonboard2016 \
+  --videos data/videos --provider claude --limit 10 --budget 2 --heldout data/heldout.json
+```
+
+- **The question.** Each model gets the same photo: the board with the climber removed, scaled
+  to 1,568 pixels on the long edge. It also gets the same words: what the lights mean, how holds
+  are named, and the climber's height and span. It must answer in one JSON shape: the lit holds
+  it read, where each hand starts, and every move to the finish. `--give-holds` also lists the
+  lit holds in words, which tests sequencing without the reading.
+- **The score.** The same similarity as the solver's, on the same ascents, printed next to the
+  solver's held-out predictions. It also reports how many lit holds the model read correctly.
+- **Spending.** `--limit` caps the problems and `--budget` stops before the average answer
+  would take spending past it, in US dollars. Every answer is saved under `data/vlm`, so a
+  rerun pays only for new questions. Defaults are `claude-opus-5-5` ($4 / $20 per million
+  input / output tokens) and `gpt-6.2-astra` ($8 / $40), both at medium effort. Prices were
+  checked on 2026-12-10.
+- **Keys.** Keys come only from `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, passed to the client
+  explicitly, so a run never bills some other login on the machine.
+- **Fallbacks.** Claude requests turn on Anthropic's server-side refusal fallback. An answer
+  from a fallback model is marked as such and not scored as Claude's, like a refusal or a
+  cut-off answer.
+- **Caveat.** The photos are frames from the creators' videos, and many carry the problem's
+  name and grade as a caption. Photos you take yourself would not.
+
 ## Roadmap
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Sequence solver on the MoonBoard, scored against real climbs | Working: fitted to 201 ascents, tested on a second climber |
 | 2 | Hold detection on gym photos, with a labelled dataset | Started: holds found and grouped by colour, labeller ready; needs about 15 photos of set problems |
-| 3 | Comparison with vision-language models on the same problems | Not started: needs a model API key |
+| 3 | Comparison with vision-language models on the same problems | Ready, not run: needs API keys |
 
 Next for phase 1: your own filmed climbs as the headline evaluation. The solver's most common
 misses are moves people make unpredictably:

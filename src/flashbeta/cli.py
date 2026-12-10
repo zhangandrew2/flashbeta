@@ -10,6 +10,7 @@ flashbeta calibrate EXTRACTIONS_DIR --catalogue DIR --height 166 --out WEIGHTS.j
 flashbeta photo BOARD.jpg --catalogue DIR --height 166 --out ANNOTATED.jpg
 flashbeta holds WALL.jpg [--colour red | --at X,Y] [--out MARKED.jpg] [--json HOLDS.json]
 flashbeta label PHOTOS_DIR [--port 8765]
+flashbeta vision-baseline EXTRACTIONS_DIR --catalogue DIR --videos DIR --provider claude
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from flashbeta.moonboard2016 import Catalogue, catalogue_from_scrape, load_hold_
 from flashbeta.problem import Problem, load_problem, read_json
 from flashbeta.render import render_svg
 from flashbeta.solver import solve
+from flashbeta.vlm import command as vlm_command
 
 _VIDEO_HINT = (
     "Reading video needs the optional video packages. Install them with: uv sync --extra video"
@@ -126,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     adders = (_add_solve, _add_catalogue, _add_video, _add_photo, gym_command.add_parser)
-    for add in (*adders, label_command.add_parser, _add_scoring):
+    for add in (*adders, label_command.add_parser, _add_scoring, vlm_command.add_parser):
         add(commands)
     return parser
 
@@ -282,22 +284,9 @@ def _run_photo(args: argparse.Namespace) -> int:
 
 def _recorded_cases(args: argparse.Namespace) -> list:
     """Complete extractions in a folder, each paired with its catalogue problem."""
-    from flashbeta.evaluate import load_cases  # noqa: PLC0415
-    from flashbeta.moonboard2016 import find, to_problem  # noqa: PLC0415
+    from flashbeta.moonboard2016 import recorded_cases  # noqa: PLC0415
 
-    catalogue = Catalogue.load(args.catalogue)
-    by_id = {record["id"]: record for record in catalogue.records}
-
-    def problem_for(data: dict) -> Problem | None:
-        record = by_id.get(str(data.get("catalogue_id"))) or find(
-            catalogue.records, str(data.get("problem_name") or data.get("problem"))
-        )
-        return to_problem(record, catalogue.scores) if record else None
-
-    cases = load_cases(args.extractions, problem_for)
-    if not cases:
-        raise InvalidProblem(f"No complete extractions found in {args.extractions}.")
-    return cases
+    return recorded_cases(args.extractions, args.catalogue)
 
 
 def _run_evaluate(args: argparse.Namespace) -> int:
@@ -385,6 +374,7 @@ _RUNNERS = {
     "photo": _run_photo,
     "holds": gym_command.run,
     "label": label_command.run,
+    "vision-baseline": vlm_command.run,
 }
 
 
