@@ -8,6 +8,7 @@ flashbeta extract-batch MANIFEST.json --videos DIR --catalogue DIR --out DIR
 flashbeta evaluate EXTRACTIONS_DIR --catalogue DIR --height 166 [--betamove FILE]
 flashbeta calibrate EXTRACTIONS_DIR --catalogue DIR --height 166 --out WEIGHTS.json
 flashbeta photo BOARD.jpg --catalogue DIR --height 166 --out ANNOTATED.jpg
+flashbeta holds WALL.jpg [--colour red | --at X,Y] [--out MARKED.jpg] [--json HOLDS.json]
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from flashbeta.beta import Beta, load_moves
 from flashbeta.climber import Climber
 from flashbeta.costs import CostWeights, weights_from_dict
 from flashbeta.errors import FlashbetaError, InvalidProblem, NoBetaFound
+from flashbeta.gym import command as gym_command
 from flashbeta.metrics import sequence_similarity
 from flashbeta.moonboard2016 import Catalogue, catalogue_from_scrape, load_hold_scores, load_scrape
 from flashbeta.problem import Problem, load_problem, read_json
@@ -121,7 +123,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="flashbeta", description="Suggest a move sequence for a boulder problem."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for add in (_add_solve, _add_catalogue, _add_video, _add_photo, _add_scoring):
+    adders = (_add_solve, _add_catalogue, _add_video, _add_photo, gym_command.add_parser)
+    for add in (*adders, _add_scoring):
         add(commands)
     return parser
 
@@ -378,6 +381,7 @@ _RUNNERS = {
     "evaluate": _run_evaluate,
     "calibrate": _run_calibrate,
     "photo": _run_photo,
+    "holds": gym_command.run,
 }
 
 
