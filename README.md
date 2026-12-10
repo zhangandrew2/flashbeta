@@ -259,16 +259,30 @@ Picked 20 yellow holds, numbered from the lowest.
   problem of the hold at that pixel instead of naming a colour.
 - **Not measured yet.** The colour names were tuned by eye on one gym photo. Red against pink and
   black against dark grey are the weak spots. Labelled photos of set problems will measure them.
-- **Next:** a labelling tool for those photos (which holds make each problem, and their types),
-  then hold types, start and finish holds, and the wall's scale, so the solver can run on a gym
-  problem.
+
+### Labelling gym photos
+
+`flashbeta label PHOTOS_DIR` opens a page on this computer for labelling photos of set
+problems. [docs/pilot-photos.md](docs/pilot-photos.md) says what to shoot and how to label it.
+
+- Each photo starts with every hold the detector found. One click on a hold adds every hold of
+  its colour to the problem. Clicks then fix the mistakes, and a drag draws a hold it missed.
+- Keys <kbd>1</kbd>–<kbd>6</kbd> set each hold's type (jug, crimp, sloper, pinch, pocket, foot),
+  and <kbd>S</kbd> and <kbd>F</kbd> mark the start and finish.
+- Labels save as you go, as one JSON file per photo in a `labels` folder next to the photos.
+  They record the detector's misses and false boxes and the time spent per photo, so a pilot
+  of about 15 photos measures both the detector and the size of the labelling job.
+- The page listens on 127.0.0.1 only and answers only requests addressed to it.
+
+Next: label the pilot photos, then measure colour picking against them. After that come hold
+types, start and finish holds, and the wall's scale, so the solver can run on a gym problem.
 
 ## Roadmap
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Sequence solver on the MoonBoard, scored against real climbs | Working: fitted to 201 ascents, tested on a second climber |
-| 2 | Hold detection on gym photos, with a labelled dataset | Started: holds found and grouped by colour; hold types need labelled photos of set gym problems |
+| 2 | Hold detection on gym photos, with a labelled dataset | Started: holds found and grouped by colour, labeller ready; needs about 15 photos of set problems |
 | 3 | Comparison with vision-language models on the same problems | Not started: needs a model API key |
 
 Next for phase 1: your own filmed climbs as the headline evaluation. The solver's most common

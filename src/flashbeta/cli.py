@@ -9,6 +9,7 @@ flashbeta evaluate EXTRACTIONS_DIR --catalogue DIR --height 166 [--betamove FILE
 flashbeta calibrate EXTRACTIONS_DIR --catalogue DIR --height 166 --out WEIGHTS.json
 flashbeta photo BOARD.jpg --catalogue DIR --height 166 --out ANNOTATED.jpg
 flashbeta holds WALL.jpg [--colour red | --at X,Y] [--out MARKED.jpg] [--json HOLDS.json]
+flashbeta label PHOTOS_DIR [--port 8765]
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from flashbeta.climber import Climber
 from flashbeta.costs import CostWeights, weights_from_dict
 from flashbeta.errors import FlashbetaError, InvalidProblem, NoBetaFound
 from flashbeta.gym import command as gym_command
+from flashbeta.gym import label_command
 from flashbeta.metrics import sequence_similarity
 from flashbeta.moonboard2016 import Catalogue, catalogue_from_scrape, load_hold_scores, load_scrape
 from flashbeta.problem import Problem, load_problem, read_json
@@ -124,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     adders = (_add_solve, _add_catalogue, _add_video, _add_photo, gym_command.add_parser)
-    for add in (*adders, _add_scoring):
+    for add in (*adders, label_command.add_parser, _add_scoring):
         add(commands)
     return parser
 
@@ -382,6 +384,7 @@ _RUNNERS = {
     "calibrate": _run_calibrate,
     "photo": _run_photo,
     "holds": gym_command.run,
+    "label": label_command.run,
 }
 
 

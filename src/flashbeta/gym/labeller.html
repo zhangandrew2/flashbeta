@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flashbeta labeller</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #eef1f4; --panel: #ffffff; --ink: #17202a; --muted: #5a6573; --line: #d5dbe1;
+  --accent: #d9480f; --done: #2b8a3e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12161b; --panel: #1b2128; --ink: #e6ebf0; --muted: #9aa5b1; --line: #2c3540; --accent: #ff8a4c; --done: #69db7c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: 210px 1fr 290px;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+aside, #side { background: var(--panel); border-color: var(--line); overflow: auto; padding: 14px; }
+aside { border-right: 1px solid var(--line); }
+#side { border-left: 1px solid var(--line); display: grid; align-content: start; gap: 12px; }
+h1, h2, h3 { margin: 0; font-size: 0.95rem; }
+h1 { font-size: 1rem; margin-bottom: 10px; }
+.muted { color: var(--muted); }
+#photos { display: grid; gap: 4px; }
+#photos button { all: unset; cursor: pointer; padding: 6px 8px; border-radius: 4px; display: flex; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
+#photos button:hover { background: var(--bg); }
+#photos button.current { background: var(--bg); font-weight: 600; }
+#photos .badge { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#photos .badge.done { color: var(--done); }
+#stage { display: flex; align-items: center; justify-content: center; overflow: hidden; background: #0d0f12; }
+canvas { display: block; cursor: crosshair; }
+label { display: grid; gap: 4px; }
+input, textarea { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+textarea { min-height: 60px; resize: vertical; }
+#status { font-variant-numeric: tabular-nums; }
+#status .done { color: var(--done); font-weight: 600; }
+#saving { min-height: 1.2em; }
+#saving.error { color: var(--accent); }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 2px 0; vertical-align: top; }
+td:first-child { white-space: nowrap; padding-right: 10px; }
+kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; background: var(--bg); }
+@media (max-width: 900px) { body { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; height: auto; } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Photos</h1>
+  <div id="photos"></div>
+</aside>
+<main id="stage"><canvas id="canvas"></canvas></main>
+<div id="side">
+  <div>
+    <h2 id="title">Loading…</h2>
+    <div id="status" class="muted"></div>
+    <div id="saving" class="muted"></div>
+  </div>
+  <label>Grade <input id="grade" placeholder="for example V3 or 6A"></label>
+  <label>Notes <textarea id="notes" placeholder="Anything odd about this photo or problem"></textarea></label>
+  <div>
+    <h3>Selected hold</h3>
+    <div id="selected" class="muted">Click a hold.</div>
+  </div>
+  <div>
+    <h3>How to label</h3>
+    <table>
+      <tr><td>Click</td><td>Add or remove a hold. The first click adds every hold of that colour.</td></tr>
+      <tr><td>Drag</td><td>Draw a hold the detector missed.</td></tr>
+      <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>Type: jug, crimp, sloper, pinch, pocket, foot</td></tr>
+      <tr><td><kbd>S</kbd> <kbd>F</kbd></td><td>Mark a start or finish hold</td></tr>
+      <tr><td><kbd>X</kbd></td><td>Not a hold (a tag, a bolt, a shadow)</td></tr>
+      <tr><td><kbd>Tab</kbd></td><td>Next problem hold without a type</td></tr>
+      <tr><td><kbd>Delete</kbd></td><td>Remove a hold you drew</td></tr>
+      <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Previous or next photo</td></tr>
+    </table>
+    <p class="muted">Every change saves on its own. A photo is done when every problem hold has a type and there is a start and a finish.</p>
+  </div>
+</div>
+<script>
+"use strict";
+const TYPES = ["jug", "crimp", "sloper", "pinch", "pocket", "foot"];
+const SHORT = { jug: "J", crimp: "C", sloper: "Sl", pinch: "Pi", pocket: "Po", foot: "Ft" };
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+let photos = [], current = null, label = null, image = null, selected = -1;
+let view = 1, press = null, rubber = null, saveTimer = null, lastActive = Date.now();
+
+async function getJSON(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+  return response.json();
+}
+
+async function loadPhotos() {
+  photos = await getJSON("/api/photos");
+  renderPhotos();
+  if (!current && photos.length) openPhoto(photos[0].name);
+  if (!photos.length) $("title").textContent = "No photos in this folder.";
+}
+
+function renderPhotos() {
+  const box = $("photos");
+  box.replaceChildren();
+  for (const row of photos) {
+    const button = document.createElement("button");
+    button.className = row.name === current ? "current" : "";
+    const name = document.createElement("span");
+    name.textContent = row.name;
+    const badge = document.createElement("span");
+    const p = row.progress;
+    badge.className = "badge" + (p && p.done ? " done" : "");
+    badge.textContent = !p || !p.holds ? "to do" : p.done ? "done" : `${p.typed}/${p.holds}`;
+    button.append(name, badge);
+    button.addEventListener("click", () => openPhoto(row.name));
+    box.append(button);
+  }
+}
+
+async function openPhoto(name) {
+  await flush();
+  try {
+    label = await getJSON("/labels/" + encodeURIComponent(name));
+  } catch (error) {
+    $("saving").textContent = `Could not open ${name}: ${error.message}`;
+    $("saving").className = "error";
+    return;
+  }
+  current = name;
+  selected = -1;
+  $("title").textContent = name;
+  $("grade").value = label.problem.grade || "";
+  $("notes").value = label.problem.notes || "";
+  image = new Image();
+  image.onload = () => { fit(); draw(); };
+  image.src = "/photo/" + encodeURIComponent(name);
+  renderPhotos();
+  renderSide();
+}
+
+function fit() {
+  const stage = $("stage");
+  view = Math.min(stage.clientWidth / image.naturalWidth, stage.clientHeight / image.naturalHeight);
+  const ratio = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(image.naturalWidth * view) + "px";
+  canvas.style.height = Math.round(image.naturalHeight * view) + "px";
+  canvas.width = Math.round(image.naturalWidth * view * ratio);
+  canvas.height = Math.round(image.naturalHeight * view * ratio);
+  ctx.setTransform(view * ratio, 0, 0, view * ratio, 0, 0);
+}
+
+function inProblem(hold) { return hold.in_problem && !hold.not_a_hold; }
+
+function draw() {
+  if (!image || !label) return;
+  ctx.drawImage(image, 0, 0);
+  const line = 1 / view;
+  label.holds.forEach((hold, index) => {
+    const [x1, y1, x2, y2] = hold.box;
+    ctx.setLineDash(hold.not_a_hold || hold.volume ? [6 * line, 4 * line] : []);
+    ctx.lineWidth = (inProblem(hold) ? 3 : 1.5) * line;
+    ctx.strokeStyle = hold.not_a_hold ? "#ff4d4f" : inProblem(hold) ? "#22d3ee" : "rgba(255,255,255,0.7)";
+    if (index === selected) { ctx.lineWidth = 4 * line; ctx.strokeStyle = "#facc15"; }
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const tag = [hold.role ? hold.role[0].toUpperCase() : "", SHORT[hold.type] || ""].filter(Boolean).join(" ");
+    if (tag && inProblem(hold)) {
+      ctx.setLineDash([]);
+      ctx.font = `600 ${13 * line}px system-ui, sans-serif`;
+      const width = ctx.measureText(tag).width + 6 * line;
+      ctx.fillStyle = "rgba(0,0,0,0.75)";
+      ctx.fillRect(x1, y1 - 17 * line, width, 16 * line);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(tag, x1 + 3 * line, y1 - 4 * line);
+    }
+  });
+  ctx.setLineDash([]);
+  if (rubber) {
+    ctx.lineWidth = 2 * line;
+    ctx.strokeStyle = "#facc15";
+    ctx.strokeRect(rubber.x1, rubber.y1, rubber.x2 - rubber.x1, rubber.y2 - rubber.y1);
+  }
+}
+
+function renderSide() {
+  if (!label) return;
+  const problem = label.holds.filter(inProblem);
+  const typed = problem.filter(h => h.type).length;
+  const starts = problem.filter(h => h.role === "start").length;
+  const finishes = problem.filter(h => h.role === "finish").length;
+  const done = problem.length && typed === problem.length && starts && finishes;
+  $("status").innerHTML = done
+    ? `<span class="done">Done</span> · ${problem.length} holds`
+    : `${problem.length} holds in the problem · ${typed} typed · ${starts} start · ${finishes} finish`;
+  const hold = label.holds[selected];
+  $("selected").textContent = !hold ? "Click a hold." :
+    [hold.not_a_hold ? "not a hold" : inProblem(hold) ? "in the problem" : "not in the problem",
+     hold.colour || "no colour", hold.volume ? "volume" : "", hold.type || "no type yet",
+     hold.role || "", hold.source === "added" ? "drawn by you" : ""].filter(Boolean).join(" · ");
+}
+
+function point(event) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: (event.clientX - rect.left) / view, y: (event.clientY - rect.top) / view };
+}
+
+function holdAt(x, y) {
+  let best = -1, bestArea = Infinity;
+  label.holds.forEach((hold, index) => {
+    const [x1, y1, x2, y2] = hold.box;
+    const area = (x2 - x1) * (y2 - y1);
+    if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && area < bestArea) { best = index; bestArea = area; }
+  });
+  return best;
+}
+
+function clickHold(index) {
+  selected = index;
+  if (index < 0) return;
+  const hold = label.holds[index];
+  if (!label.holds.some(inProblem) && !hold.volume && !hold.not_a_hold) {
+    for (const other of label.holds) {
+      if (other.colour === hold.colour && !other.volume && !other.not_a_hold) other.in_problem = true;
+    }
+  } else {
+    hold.in_problem = !hold.in_problem;
+    if (!hold.in_problem) { hold.role = ""; hold.type = ""; }
+  }
+  changed();
+}
+
+function addHold(box) {
+  const colour = (label.holds.find(inProblem) || {}).colour || "";
+  label.holds.push({ box, source: "added", score: null, colour, volume: false, in_problem: true,
+    role: "", type: "", not_a_hold: false });
+  selected = label.holds.length - 1;
+  changed();
+}
+
+canvas.addEventListener("mousedown", event => { if (label) press = point(event); });
+canvas.addEventListener("mousemove", event => {
+  if (!press) return;
+  const now = point(event);
+  if (Math.hypot(now.x - press.x, now.y - press.y) * view < 6) return;
+  rubber = { x1: Math.min(press.x, now.x), y1: Math.min(press.y, now.y), x2: Math.max(press.x, now.x), y2: Math.max(press.y, now.y) };
+  draw();
+});
+window.addEventListener("mouseup", event => {
+  if (!press) return;
+  if (rubber) {
+    const clamp = (v, max) => Math.round(Math.min(Math.max(v, 0), max) * 10) / 10;
+    const box = [clamp(rubber.x1, label.width), clamp(rubber.y1, label.height), clamp(rubber.x2, label.width), clamp(rubber.y2, label.height)];
+    if (box[2] - box[0] > 2 && box[3] - box[1] > 2) addHold(box);
+  } else if (event.target === canvas) {
+    clickHold(holdAt(press.x, press.y));
+  }
+  press = null;
+  rubber = null;
+  draw();
+});
+
+function nextUntyped() {
+  const order = label.holds.map((hold, index) => ({ hold, index }))
+    .filter(({ hold }) => inProblem(hold) && !hold.type)
+    .sort((a, b) => b.hold.box[3] - a.hold.box[3]);
+  if (!order.length) return;
+  const after = order.find(({ index }) => index > selected) || order[0];
+  selected = after.index;
+}
+
+function setRole(hold, role) {
+  hold.role = hold.role === role ? "" : role;
+  if (hold.role) hold.in_problem = true;
+}
+
+function step(offset) {
+  const at = photos.findIndex(row => row.name === current);
+  const next = photos[at + offset];
+  if (next) openPhoto(next.name);
+}
+
+window.addEventListener("keydown", event => {
+  const typing = event.target instanceof Element && event.target.matches("input, textarea");
+  if (!label || typing || event.metaKey || event.ctrlKey) return;
+  const hold = label.holds[selected];
+  const key = event.key.toLowerCase();
+  if (key === "tab") { event.preventDefault(); nextUntyped(); renderSide(); draw(); return; }
+  if (key === "[" || key === "]") { step(key === "]" ? 1 : -1); return; }
+  if (!hold) return;
+  if (key >= "1" && key <= "6") { hold.type = TYPES[Number(key) - 1]; hold.in_problem = true; hold.not_a_hold = false; }
+  else if (key === "s") setRole(hold, "start");
+  else if (key === "f") setRole(hold, "finish");
+  else if (key === "x") { hold.not_a_hold = !hold.not_a_hold; if (hold.not_a_hold) { hold.in_problem = false; hold.role = ""; hold.type = ""; } }
+  else if ((key === "delete" || key === "backspace") && hold.source === "added") { label.holds.splice(selected, 1); selected = -1; }
+  else return;
+  event.preventDefault();
+  changed();
+});
+
+for (const id of ["grade", "notes"]) {
+  $(id).addEventListener("input", () => { label.problem[id] = $(id).value; changed(); });
+}
+
+function changed() {
+  const now = Date.now();
+  label.seconds = Math.round((label.seconds + Math.min(now - lastActive, 30000) / 1000) * 10) / 10;
+  lastActive = now;
+  renderSide();
+  draw();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 400);
+}
+
+async function save() {
+  saveTimer = null;
+  if (!label || !current) return;
+  $("saving").className = "muted";
+  $("saving").textContent = "Saving…";
+  try {
+    const response = await fetch("/labels/" + encodeURIComponent(current), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(label),
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    const row = photos.find(r => r.name === current);
+    if (row) row.progress = body;
+    renderPhotos();
+    $("saving").textContent = "Saved.";
+  } catch (error) {
+    $("saving").className = "error";
+    $("saving").textContent = `Not saved: ${error.message}`;
+  }
+}
+
+async function flush() {
+  if (saveTimer) { clearTimeout(saveTimer); await save(); }
+}
+
+window.addEventListener("resize", () => { if (image && image.complete) { fit(); draw(); } });
+window.addEventListener("beforeunload", () => { if (saveTimer) save(); });
+loadPhotos().catch(error => { $("title").textContent = `Could not load the photos: ${error.message}`; });
+</script>
+</body>
+</html>
