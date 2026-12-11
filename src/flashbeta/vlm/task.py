@@ -1,7 +1,7 @@
-"""The question put to a vision-language model, and how its answer is read and priced.
+"""The question put to a vision-language model, and how its answer is read.
 
-Every model gets the same photo of a lit MoonBoard and the same words, and must answer in the
-same JSON shape. Its moves are scored exactly as the solver's are.
+Every model gets the same photo of a lit MoonBoard and the same words, which include the JSON
+shape its answer must take. Its moves are scored exactly as the solver's are.
 """
 
 from __future__ import annotations
@@ -12,17 +12,7 @@ from typing import Any
 
 from flashbeta.beta import Hand, Move
 from flashbeta.climber import Climber
-from flashbeta.errors import FlashbetaError
 from flashbeta.problem import Problem, Role
-
-# Standard prices in US dollars per million tokens (input, output), checked on 2026-12-10.
-PRICES = {
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-fable-5-2": (8.00, 40.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "gpt-6.2-astra": (8.00, 40.00),
-    "gpt-6.2-sol": (2.00, 10.00),
-}
 
 _HOLD = {"type": "string", "description": "A hold name such as D5: column letter, row number."}
 SCHEMA: dict[str, Any] = {
@@ -60,20 +50,6 @@ SCHEMA: dict[str, Any] = {
 
 
 @dataclass(frozen=True)
-class Reply:
-    """What a model sent back, and what it cost in tokens."""
-
-    text: str
-    input_tokens: int
-    output_tokens: int
-    model: str  # the model that answered
-    stop: str = ""  # set when the answer is unusable or came from another model
-
-    def cost(self, model: str) -> float:
-        return price(model, self.input_tokens, self.output_tokens)
-
-
-@dataclass(frozen=True)
 class Answer:
     """A model's answer: the lit holds it read, and its beta."""
 
@@ -81,13 +57,6 @@ class Answer:
     left_start: str
     right_start: str
     moves: tuple[Move, ...]
-
-
-def price(model: str, input_tokens: int, output_tokens: int) -> float:
-    if model not in PRICES:
-        raise FlashbetaError(f"No price is known for {model}. Add it to PRICES in vlm/task.py.")
-    per_input, per_output = PRICES[model]
-    return (input_tokens * per_input + output_tokens * per_output) / 1_000_000
 
 
 def _hold_list(problem: Problem) -> str:
@@ -120,13 +89,21 @@ def build_prompt(problem: Problem, climber: Climber, give_holds: bool = False) -
     ]
     if give_holds:
         lines.append(f"The lit holds are: {_hold_list(problem)}.")
+    lines.append(
+        "Reply with only a JSON object, and no other text, that follows this JSON Schema:\n"
+        + json.dumps(SCHEMA, indent=1)
+    )
     return "\n\n".join(lines)
 
 
 def parse_answer(text: str) -> Answer | None:
-    """The answer in a reply, or None when it is not the JSON asked for."""
+    """The answer in a reply, or None when it holds no JSON in the shape asked for. Text around
+    the JSON object, such as a code fence, is ignored."""
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end < start:
+        return None
     try:
-        data = json.loads(text)
+        data = json.loads(text[start : end + 1])
         lit = {str(item["hold"]).upper(): str(item["role"]) for item in data["lit_holds"]}
         moves = tuple(
             Move(Hand(str(item["hand"]).upper()), str(item["hold"]).upper())

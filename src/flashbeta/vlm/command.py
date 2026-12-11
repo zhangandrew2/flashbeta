@@ -1,6 +1,10 @@
-"""The vision-baseline command: ask Claude or GPT for the beta from a board photo, and score it.
+"""The vision-baseline command: put board photos to a vision-language model through files, then
+score its answers against the recorded climbs and the solver.
 
-flashbeta vision-baseline EXTRACTIONS --catalogue DIR --videos DIR --provider claude --limit 10
+flashbeta vision-baseline EXTRACTIONS --catalogue DIR --videos DIR --answers DIR --limit 10
+
+The first run writes a photo and a question per problem into DIR/questions. Any model can
+answer: save each answer, as JSON, to DIR/<name>.json, then run the command again to score.
 """
 
 from __future__ import annotations
@@ -15,25 +19,27 @@ from flashbeta.errors import FlashbetaError, NoBetaFound
 
 def add_parser(commands: Any) -> None:
     command = commands.add_parser(
-        "vision-baseline", help="Ask Claude or GPT for the beta from a board photo."
+        "vision-baseline", help="Score a vision model's beta, read from board photos."
     )
     command.add_argument("extractions", type=Path, help="Folder of extraction results.")
     command.add_argument("--catalogue", type=Path, required=True)
     command.add_argument("--videos", type=Path, required=True, help="Folder of the clips.")
-    command.add_argument("--provider", choices=("claude", "gpt"), required=True)
-    command.add_argument("--model", help="Model name. Defaults to the provider's flagship.")
-    command.add_argument("--effort", choices=("low", "medium", "high"), default="medium")
-    command.add_argument("--limit", type=int, default=10, help="How many problems to ask about.")
     command.add_argument(
-        "--budget", type=float, default=2.0, help="Stop before spending more than this, in USD."
+        "--answers", type=Path, required=True, help="Folder for this run's questions and answers."
     )
+    command.add_argument("--limit", type=int, default=10, help="How many problems to ask about.")
     command.add_argument(
         "--give-holds", action="store_true", help="List the lit holds in the question too."
     )
     command.add_argument("--height", type=float, default=166.0, help="Climber height in cm.")
     command.add_argument("--span", type=float, help="Arm span in cm. Defaults to height.")
     command.add_argument("--heldout", type=Path, help="Held-out solver predictions to compare.")
-    command.add_argument("--cache", type=Path, default=Path("data/vlm"))
+    command.add_argument(
+        "--frames",
+        type=Path,
+        default=Path("data/vlm/frames"),
+        help="Where board photos made from the clips are kept.",
+    )
 
 
 def _solver(args: argparse.Namespace, climber: Any) -> tuple[Any, str]:
@@ -60,32 +66,30 @@ def _solver(args: argparse.Namespace, climber: Any) -> tuple[Any, str]:
 def run(args: argparse.Namespace) -> int:
     from flashbeta.climber import Climber  # noqa: PLC0415
     from flashbeta.moonboard2016 import recorded_cases  # noqa: PLC0415
-    from flashbeta.vlm import bench, claude, gpt  # noqa: PLC0415
-    from flashbeta.vlm.task import build_prompt, price  # noqa: PLC0415
+    from flashbeta.vlm import bench  # noqa: PLC0415
 
-    provider = claude if args.provider == "claude" else gpt
-    model = args.model or provider.DEFAULT_MODEL
-    price(model, 0, 0)
-    if args.limit < 1 or args.budget <= 0:
-        raise FlashbetaError("Give a --limit of at least 1 and a --budget above 0.")
+    if args.limit < 1:
+        raise FlashbetaError("Give a --limit of at least 1.")
     cases = recorded_cases(args.extractions, args.catalogue)[: args.limit]
     climber = Climber(height_cm=args.height, span_cm=args.span)
-    api = provider.client()
-    mode = "holds" if args.give_holds else "photo"
-    answers = args.cache / f"{model}-{args.effort}-{mode}"
-
-    def ask(case: Any) -> Any:
-        image = bench.photo(args.videos / f"{case.source}.mp4", args.cache / "frames")
-        prompt = build_prompt(case.problem, climber, args.give_holds)
-        reply = provider.ask(api, model, args.effort, image, prompt)
-        print(f"{case.source}: {reply.input_tokens} in, {reply.output_tokens} out", flush=True)
-        return reply
-
-    outcomes = bench.run(cases, ask, model, answers, args.budget)
-    solver, label = _solver(args, climber)
-    question = "photo and hold list" if args.give_holds else "photo only"
-    print(f"{model}, effort {args.effort}, {question}:")
-    for line in bench.summarise(outcomes, model, solver, label):
-        print(line)
-    print(f"Answers are saved in {answers}.")
+    bench.write_questions(
+        cases,
+        args.answers,
+        climber,
+        args.give_holds,
+        lambda case: bench.photo(args.videos / f"{case.source}.mp4", args.frames),
+    )
+    outcomes = bench.load_answers(cases, args.answers)
+    print(f"{len(outcomes)} of {len(cases)} problems answered in {args.answers}.")
+    if len(outcomes) < len(cases):
+        print(
+            f"Each question is a photo and a text file in {args.answers / 'questions'}. "
+            f"Save each answer as {args.answers}/<name>.json, then run this again."
+        )
+    if outcomes:
+        solver, label = _solver(args, climber)
+        question = "photo and hold list" if args.give_holds else "photo only"
+        print(f"{args.answers.name}, {question}:")
+        for line in bench.summarise(outcomes, args.answers.name, solver, label):
+            print(line)
     return 0

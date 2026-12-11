@@ -279,34 +279,48 @@ types, start and finish holds, and the wall's scale, so the solver can run on a 
 
 ## Comparing with vision-language models
 
-Phase 3 asks Claude and GPT for the beta straight from a photo of the lit board and scores
-their answers exactly like the solver's. The harness is ready but has not been run: it needs
-API keys.
+Phase 3 puts the same problems to a general vision-language model: a photo of the lit board and
+a question. Its answer is scored exactly like the solver's. The harness never calls a model or a
+paid service. It writes the questions as files, any model answers them, and it scores the
+answers.
 
 ```sh
-uv sync --extra models
-export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY for --provider gpt
 uv run flashbeta vision-baseline data/extractions --catalogue data/moonboard2016 \
-  --videos data/videos --provider claude --limit 10 --budget 2 --heldout data/heldout.json
+  --videos data/videos --answers data/vlm/some-model-photo --limit 10 --heldout data/heldout.json
 ```
 
-- **The question.** Each model gets the same photo: the board with the climber removed, scaled
-  to 1,568 pixels on the long edge. It also gets the same words: what the lights mean, how holds
-  are named, and the climber's height and span. It must answer in one JSON shape: the lit holds
-  it read, where each hand starts, and every move to the finish. `--give-holds` also lists the
-  lit holds in words, which tests sequencing without the reading.
-- **The score.** The same similarity as the solver's, on the same ascents, printed next to the
-  solver's held-out predictions. It also reports how many lit holds the model read correctly.
-- **Spending.** `--limit` caps the problems and `--budget` stops before the average answer
-  would take spending past it, in US dollars. Every answer is saved under `data/vlm`, so a
-  rerun pays only for new questions. Defaults are `claude-opus-5-5` ($4 / $20 per million
-  input / output tokens) and `gpt-6.2-astra` ($8 / $40), both at medium effort. Prices were
-  checked on 2026-12-10.
-- **Keys.** Keys come only from `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, passed to the client
-  explicitly, so a run never bills some other login on the machine.
-- **Fallbacks.** Claude requests turn on Anthropic's server-side refusal fallback. An answer
-  from a fallback model is marked as such and not scored as Claude's, like a refusal or a
-  cut-off answer.
+- **The question.** For each problem the command writes two files into the run folder's
+  `questions/`:
+  - `<video>.jpg`: the board with the climber removed, scaled to 1,568 pixels on the long edge.
+  - `<video>.txt`: what the lights mean, how holds are named, and the climber's height and span.
+    It also gives the JSON shape of the answer: the lit holds, where each hand starts, and every
+    move to the finish.
+
+  `--give-holds` also lists the lit holds in words, which tests sequencing without the reading.
+- **The answer.** Save each answer as `<video>.json` in the run folder, then run the command
+  again. Text around the JSON, such as a code fence, is ignored. An answer is never scored
+  against a question it was not asked: if the question would now read differently, the command
+  stops and asks for a new folder.
+- **The score.** The same similarity as the solver's, on the same ascents, next to the solver's
+  held-out predictions. It also reports how many lit holds the model read correctly.
+
+### First run: 10 problems
+
+Claude Opus 5.5 answered the first 10 recorded ascents, by video id, in both modes. Each answer
+came from a fresh session that saw only that problem's photo and question.
+
+| Method | Hands and holds | Holds only | Exact | Lit holds read |
+|---|---|---|---|---|
+| flashbeta, fitted weights, held out | 0.776 | 0.843 | 20% | given |
+| Claude Opus 5.5, photo and hold list | 0.701 | 0.777 | 20% | given |
+| Claude Opus 5.5, photo only | 0.676 | 0.757 | 20% | 92% (6 missed, 2 not lit) |
+
+- **Ten problems are too few to call it.** With the hold list, the solver scored higher on 3
+  problems, lower on 2 and the same on 5.
+- **These 10 are harder than average.** The solver averages 0.870 over all 201 ascents and 0.776
+  on these.
+- **The model read the board well.** From the photo alone it found 92% of the lit holds, though
+  the LEDs are small.
 - **Caveat.** The photos are frames from the creators' videos, and many carry the problem's
   name and grade as a caption. Photos you take yourself would not.
 
@@ -316,7 +330,7 @@ uv run flashbeta vision-baseline data/extractions --catalogue data/moonboard2016
 |---|---|---|
 | 1 | Sequence solver on the MoonBoard, scored against real climbs | Working: fitted to 201 ascents, tested on a second climber |
 | 2 | Hold detection on gym photos, with a labelled dataset | Started: holds found and grouped by colour, labeller ready; needs about 15 photos of set problems |
-| 3 | Comparison with vision-language models on the same problems | Ready, not run: needs API keys |
+| 3 | Comparison with vision-language models on the same problems | First run, 10 problems: the solver leads, 0.776 to 0.701; too few to call |
 
 Next for phase 1: your own filmed climbs as the headline evaluation. The solver's most common
 misses are moves people make unpredictably:

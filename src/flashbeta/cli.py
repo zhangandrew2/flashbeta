@@ -10,7 +10,7 @@ flashbeta calibrate EXTRACTIONS_DIR --catalogue DIR --height 166 --out WEIGHTS.j
 flashbeta photo BOARD.jpg --catalogue DIR --height 166 --out ANNOTATED.jpg
 flashbeta holds WALL.jpg [--colour red | --at X,Y] [--out MARKED.jpg] [--json HOLDS.json]
 flashbeta label PHOTOS_DIR [--port 8765]
-flashbeta vision-baseline EXTRACTIONS_DIR --catalogue DIR --videos DIR --provider claude
+flashbeta vision-baseline EXTRACTIONS_DIR --catalogue DIR --videos DIR --answers DIR
 """
 
 from __future__ import annotations

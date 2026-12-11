@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from flashbeta import cli
 from flashbeta.beta import Hand, Move
 from flashbeta.climber import Climber
 from flashbeta.errors import FlashbetaError
@@ -9,7 +10,7 @@ from flashbeta.evaluate import Case
 from flashbeta.moonboard2016 import Catalogue, recorded_cases
 from flashbeta.problem import problem_from_dict
 from flashbeta.vlm import bench
-from flashbeta.vlm.task import Reply, build_prompt, parse_answer, price, reading
+from flashbeta.vlm.task import build_prompt, parse_answer, reading
 
 PROBLEM = problem_from_dict(
     {
@@ -25,6 +26,7 @@ PROBLEM = problem_from_dict(
     }
 )
 TRUTH = (Move(Hand.RIGHT, "G9"), Move(Hand.LEFT, "E11"), Move(Hand.RIGHT, "F13"))
+CLIMBER = Climber(height_cm=166, span_cm=170)
 
 
 def answer_text(moves=TRUTH, lit=("D5", "G9", "E11", "F13")):
@@ -38,14 +40,14 @@ def answer_text(moves=TRUTH, lit=("D5", "G9", "E11", "F13")):
     )
 
 
-def test_the_question_gives_the_climber_and_lists_holds_only_when_asked():
-    climber = Climber(height_cm=166, span_cm=170)
-    plain = build_prompt(PROBLEM, climber)
+def test_the_question_gives_the_climber_the_answer_shape_and_lists_holds_only_when_asked():
+    plain = build_prompt(PROBLEM, CLIMBER)
     assert "166 cm tall" in plain
     assert "170 cm arm span" in plain
     assert "40 degrees" in plain
-    assert "D5" not in plain
-    listed = build_prompt(PROBLEM, climber, give_holds=True)
+    assert '"lit_holds"' in plain  # the JSON shape is part of the question
+    assert "The lit holds are" not in plain
+    listed = build_prompt(PROBLEM, CLIMBER, give_holds=True)
     assert "The lit holds are: start D5; hand G9, E11; finish F13." in listed
 
 
@@ -56,68 +58,66 @@ def test_reads_an_answer_and_how_well_the_lit_holds_were_seen():
     assert reading(PROBLEM, answer) == (2, 2, 1)
 
 
+def test_text_around_the_json_is_ignored():
+    fenced = f"Here is my answer:\n```json\n{answer_text()}\n```\n"
+    assert parse_answer(fenced).moves == TRUTH
+
+
 @pytest.mark.parametrize(
-    "text", ["", "not json", '{"moves": []}', answer_text().replace('"L"', '"X"')]
+    "text", ["", "not json", "} {", '{"moves": []}', answer_text().replace('"L"', '"X"')]
 )
 def test_an_answer_not_in_the_asked_shape_is_no_answer(text):
     assert parse_answer(text) is None
-
-
-def test_prices_known_models_and_refuses_unknown_ones():
-    assert price("claude-opus-5-5", 1_000_000, 100_000) == pytest.approx(6.0)
-    assert Reply("", 2_000, 500, "gpt-6.2-sol").cost("gpt-6.2-sol") == pytest.approx(0.009)
-    with pytest.raises(FlashbetaError, match="No price"):
-        price("some-new-model", 1, 1)
 
 
 def cases(count):
     return [Case("k", PROBLEM, TRUTH, f"video{n}") for n in range(count)]
 
 
-def test_run_scores_answers_saves_them_and_reuses_them(tmp_path):
-    asked = []
+def test_questions_are_written_once_and_saved_answers_are_scored(tmp_path):
+    made = []
 
-    def ask(case):
-        asked.append(case.source)
-        return Reply(answer_text(), 1000, 200, "claude-opus-5-5")
+    def make_photo(case):
+        made.append(case.source)
+        return b"jpeg"
 
-    first = bench.run(cases(3), ask, "claude-opus-5-5", tmp_path, budget=5.0)
-    assert [o.score.exact for o in first] == [True, True, True]
-    assert len(asked) == 3
-    again = bench.run(cases(3), ask, "claude-opus-5-5", tmp_path, budget=5.0)
-    assert len(asked) == 3  # nothing asked twice
-    assert all(o.cached for o in again)
+    assert bench.write_questions(cases(3), tmp_path, CLIMBER, False, make_photo) == 3
+    assert bench.write_questions(cases(3), tmp_path, CLIMBER, False, make_photo) == 0
+    assert made == ["video0", "video1", "video2"]
+    assert (tmp_path / "questions" / "video0.jpg").read_bytes() == b"jpeg"
+    assert "166 cm tall" in (tmp_path / "questions" / "video0.txt").read_text()
 
-
-def test_run_stops_before_the_average_answer_would_pass_the_budget(tmp_path):
-    lines = []
-
-    def ask(case):
-        return Reply(answer_text(), 100_000, 10_000, "claude-opus-5-5")  # $0.60 each
-
-    outcomes = bench.run(
-        cases(5), ask, "claude-opus-5-5", tmp_path, budget=1.5, report=lines.append
-    )
-    assert len(outcomes) == 2
-    assert "Stopped at the $1.50 budget, with $1.20 spent." in lines
+    (tmp_path / "video0.json").write_text(answer_text())
+    (tmp_path / "video1.json").write_text("I can't tell from this photo.")
+    outcomes = bench.load_answers(cases(3), tmp_path)
+    assert [o.case.source for o in outcomes] == ["video0", "video1"]  # video2 not answered yet
+    assert outcomes[0].score.exact
+    assert outcomes[1].answer is None
+    assert outcomes[1].score is None
 
 
-def test_unusable_replies_are_counted_but_not_scored(tmp_path):
-    replies = iter(
-        [
-            Reply("", 1000, 0, "claude-opus-5-5", stop="refusal"),
-            Reply(answer_text(), 1000, 200, "claude-opus-4-8", stop="fallback"),
-            Reply("garbled", 1000, 200, "claude-opus-5-5"),
-            Reply(answer_text(moves=TRUTH[:2]), 1000, 200, "claude-opus-5-5"),
-        ]
-    )
-    outcomes = bench.run(cases(4), lambda case: next(replies), "claude-opus-5-5", tmp_path, 5.0)
-    assert [o.score is not None for o in outcomes] == [False, False, False, True]
-    lines = bench.summarise(outcomes, "claude-opus-5-5", lambda case: TRUTH, "solver, fitted")
-    assert lines[1].split()[1] == "1/4"
-    assert lines[2].split()[2] == "4/4"
-    assert "Unusable answers: 2 (fallback, refusal)." in lines
-    assert lines[-1].startswith("Cost of all 4 answers: $0.03")
+def test_an_answer_is_never_scored_against_a_question_it_was_not_asked(tmp_path):
+    def make_photo(case):
+        return b"jpeg"
+
+    bench.write_questions(cases(1), tmp_path, CLIMBER, False, make_photo)
+    # Unanswered, the question is simply rewritten for the new settings.
+    assert bench.write_questions(cases(1), tmp_path, CLIMBER, True, make_photo) == 1
+    (tmp_path / "video0.json").write_text(answer_text())
+    with pytest.raises(FlashbetaError, match="different question"):
+        bench.write_questions(cases(1), tmp_path, CLIMBER, False, make_photo)
+
+
+def test_summary_puts_the_model_beside_the_solver_on_the_answered_problems(tmp_path):
+    bench.write_questions(cases(4), tmp_path, CLIMBER, False, lambda case: b"jpeg")
+    (tmp_path / "video0.json").write_text(answer_text())
+    (tmp_path / "video1.json").write_text("garbled")
+    (tmp_path / "video2.json").write_text(answer_text(moves=TRUTH[:2]))
+    outcomes = bench.load_answers(cases(4), tmp_path)
+    lines = bench.summarise(outcomes, "some-model", lambda case: TRUTH, "solver, fitted")
+    assert lines[1].split()[:2] == ["some-model", "2/3"]
+    assert lines[2].split()[2] == "3/3"
+    assert "Unusable answers: 1 (not the JSON asked for)." in lines
 
 
 def test_held_out_codes_become_moves():
@@ -127,7 +127,7 @@ def test_held_out_codes_become_moves():
     )
 
 
-def test_cases_come_from_complete_extractions_only(tmp_path):
+def write_recorded_ascent(tmp_path):
     record = {
         "id": "1",
         "slug": "test",
@@ -151,6 +151,38 @@ def test_cases_come_from_complete_extractions_only(tmp_path):
     (folder / "b.json").write_text(
         json.dumps({"catalogue_id": "1", "complete": False, "moves": []})
     )
+    return folder, moves
+
+
+def test_cases_come_from_complete_extractions_only(tmp_path):
+    folder, _ = write_recorded_ascent(tmp_path)
     found = recorded_cases(folder, tmp_path / "catalogue")
     assert [case.source for case in found] == ["a"]
     assert found[0].truth == (Move(Hand.RIGHT, "G9"), Move(Hand.LEFT, "F13"))
+
+
+def test_the_command_writes_the_questions_then_scores_the_answers(tmp_path, monkeypatch, capsys):
+    folder, moves = write_recorded_ascent(tmp_path)
+    monkeypatch.setattr(bench, "photo", lambda video, frames: b"jpeg")
+    answers = tmp_path / "some-model-photo"
+    argv = [
+        "vision-baseline",
+        str(folder),
+        "--catalogue",
+        str(tmp_path / "catalogue"),
+        "--videos",
+        str(tmp_path / "videos"),
+        "--answers",
+        str(answers),
+    ]
+    assert cli.main(argv) == 0
+    assert "0 of 1 problems answered" in capsys.readouterr().out
+    assert (answers / "questions" / "a.jpg").exists()
+
+    reply = {"lit_holds": [], "left_start": "D5", "right_start": "D5", "moves": moves}
+    (answers / "a.json").write_text(json.dumps(reply))
+    assert cli.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "1 of 1 problems answered" in out
+    assert "some-model-photo, photo only:" in out
+    assert "some-model-photo" in out.splitlines()[-4]
